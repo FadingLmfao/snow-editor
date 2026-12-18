@@ -255,6 +255,8 @@ pub struct SnowApp {
     suppress_editor_input: bool,
     last_title: String,
     last_disk_poll: Instant,
+    tree_watch: Vec<(PathBuf, FileStamp)>,
+    last_tree_poll: Instant,
     auto_save_last: Instant,
     draft_recovery: bool,
     saved_drafts: Vec<drafts::Draft>,
@@ -302,6 +304,8 @@ impl SnowApp {
             suppress_editor_input: false,
             last_title: String::new(),
             last_disk_poll: Instant::now(),
+            tree_watch: Vec::new(),
+            last_tree_poll: Instant::now(),
             auto_save_last: Instant::now(),
             draft_recovery: launch.restore,
             saved_drafts: Vec::new(),
@@ -498,6 +502,8 @@ impl SnowApp {
                     Err(error) => {
                         if kind == ScanKind::Open {
                             self.refresh_after_open = false;
+                        } else {
+                            self.refresh_tree_watch_snapshot();
                         }
                         self.push_toast(
                             ToastKind::Error,
@@ -522,6 +528,8 @@ impl SnowApp {
                 };
                 if job.kind == ScanKind::Open {
                     self.refresh_after_open = false;
+                } else {
+                    self.refresh_tree_watch_snapshot();
                 }
                 self.push_toast(
                     ToastKind::Error,
@@ -581,6 +589,8 @@ impl SnowApp {
                 self.request_git_refresh();
             }
         }
+        self.refresh_tree_watch_snapshot();
+        self.last_tree_poll = Instant::now();
     }
 
     /// Expand every ancestor of `path` inside the workspace so the file is
@@ -705,6 +715,50 @@ impl SnowApp {
         }
     }
 
+    /// Record the current metadata of every indexed directory so the tree
+    /// watcher can detect external creation, deletion and renaming.
+    pub(super) fn refresh_tree_watch_snapshot(&mut self) {
+        let dirs: Vec<PathBuf> = self
+            .workspace
+            .as_ref()
+            .map(|state| state.index.dirs.keys().cloned().collect())
+            .unwrap_or_default();
+        self.tree_watch = watch::snapshot_dirs(&dirs);
+    }
+
+    /// Atomic saves and Save As can touch a directory without changing its
+    /// visible entries; update that directory's stamp so the tree watcher does
+    /// not trigger a needless rescan.
+    fn update_tree_watch_parent(&mut self, file_path: &Path) {
+        let Some(parent) = file_path.parent() else {
+            return;
+        };
+        if let Some((_, stamp)) = self.tree_watch.iter_mut().find(|(dir, _)| dir == parent)
+            && let Some(current) = FileStamp::read(parent)
+        {
+            *stamp = current;
+        }
+    }
+
+    /// Poll indexed directory metadata and refresh the file tree when entries
+    /// are created, deleted or renamed outside SnowEditor.
+    pub(super) fn advance_tree_watch(&mut self, ctx: &Context) {
+        if self.workspace.is_none() {
+            return;
+        }
+        let interval = Duration::from_millis(1200);
+        let elapsed = self.last_tree_poll.elapsed();
+        if elapsed < interval {
+            ctx.request_repaint_after(interval - elapsed);
+            return;
+        }
+        self.last_tree_poll = Instant::now();
+        if self.scan_job.is_none() && watch::dirs_changed(&self.tree_watch) {
+            self.start_refresh();
+        }
+        ctx.request_repaint_after(interval);
+    }
+
     /// Periodically save dirty documents that already have a file path.
     /// Tabs showing a disk-change conflict are skipped so auto-save never
     /// silently overwrites external edits.
@@ -735,6 +789,7 @@ impl SnowApp {
             .collect();
         let mut saved = 0usize;
         let mut first_error: Option<String> = None;
+        let mut saved_paths: Vec<PathBuf> = Vec::new();
         for index in indices {
             let Some(tab) = self.tabs.get_mut(index) else {
                 continue;
@@ -743,6 +798,9 @@ impl SnowApp {
                 Ok(()) => {
                     tab.disk_stamp = tab.doc.path().and_then(FileStamp::read);
                     tab.disk_conflict = false;
+                    if let Some(path) = tab.doc.path() {
+                        saved_paths.push(path.to_path_buf());
+                    }
                     saved += 1;
                 }
                 Err(error) => {
@@ -751,6 +809,9 @@ impl SnowApp {
                     }
                 }
             }
+        }
+        for path in saved_paths {
+            self.update_tree_watch_parent(&path);
         }
         if saved > 0 {
             self.push_status(
@@ -1164,8 +1225,12 @@ impl SnowApp {
         match tab.doc.save() {
             Ok(()) => {
                 let name = tab.title.clone();
+                let saved_path = tab.doc.path().map(Path::to_path_buf);
                 tab.disk_stamp = tab.doc.path().and_then(FileStamp::read);
                 tab.disk_conflict = false;
+                if let Some(path) = saved_path {
+                    self.update_tree_watch_parent(&path);
+                }
                 self.push_status(format!("Saved {name}"), StatusKind::Success);
                 // On-disk contents changed: any visible project-search hits are
                 // now potentially stale, so let the worker re-run.
@@ -1374,6 +1439,7 @@ impl SnowApp {
             tab.disk_stamp = FileStamp::read(&canonical);
             tab.disk_conflict = false;
         }
+        self.update_tree_watch_parent(&canonical);
         self.selected_entry = Some(canonical.clone());
         if self
             .workspace_root()
@@ -1989,6 +2055,7 @@ impl eframe::App for SnowApp {
         self.advance_file_watch(ctx);
         self.advance_auto_save(ctx);
         self.advance_draft_recovery(ctx);
+        self.advance_tree_watch(ctx);
         self.prune_transient(ctx);
 
         if ctx.input(|input| input.viewport().close_requested()) && !self.closing_now {

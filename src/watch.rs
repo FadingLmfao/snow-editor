@@ -64,6 +64,25 @@ pub fn decide(previous: Option<FileStamp>, current: Option<FileStamp>, dirty: bo
     }
 }
 
+/// Snapshot metadata for every indexed workspace directory. Directory
+/// modification times change when entries are created, deleted or renamed
+/// inside them, which is enough to detect tree changes cheaply.
+pub fn snapshot_dirs(dirs: &[std::path::PathBuf]) -> Vec<(std::path::PathBuf, FileStamp)> {
+    dirs.iter()
+        .filter_map(|dir| FileStamp::read(dir).map(|stamp| (dir.clone(), stamp)))
+        .collect()
+}
+
+/// True when any snapshotted directory disappeared or changed metadata.
+pub fn dirs_changed(snapshot: &[(std::path::PathBuf, FileStamp)]) -> bool {
+    snapshot
+        .iter()
+        .any(|(dir, stamp)| match FileStamp::read(dir) {
+            Some(current) => stamp.changed(&current),
+            None => true,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +137,38 @@ mod tests {
         assert_eq!(decide(None, None, false), WatchAction::Unchanged);
         assert_eq!(decide(None, Some(new), false), WatchAction::Reload);
         assert_eq!(decide(None, Some(new), true), WatchAction::Conflict);
+    }
+
+    #[test]
+    fn directory_snapshots_detect_created_deleted_and_missing_dirs() {
+        let dir = scratch_dir("tree");
+        let sub = dir.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        let dirs = vec![dir.clone(), sub.clone()];
+        let mut snapshot = snapshot_dirs(&dirs);
+        assert_eq!(snapshot.len(), 2);
+        assert!(!dirs_changed(&snapshot));
+
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(sub.join("new.txt"), "new").unwrap();
+        assert!(
+            dirs_changed(&snapshot),
+            "creating a file should change src/ mtime"
+        );
+        snapshot = snapshot_dirs(&dirs);
+        assert!(!dirs_changed(&snapshot));
+
+        std::thread::sleep(Duration::from_millis(30));
+        fs::remove_file(sub.join("new.txt")).unwrap();
+        assert!(
+            dirs_changed(&snapshot),
+            "deleting a file should change src/ mtime"
+        );
+        snapshot = snapshot_dirs(&dirs);
+        assert!(!dirs_changed(&snapshot));
+
+        let missing = vec![(dir.join("gone"), snapshot[0].1)];
+        assert!(dirs_changed(&missing));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

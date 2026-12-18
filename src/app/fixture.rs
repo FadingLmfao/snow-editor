@@ -74,6 +74,8 @@ impl SnowApp {
                         self.workspace = Some(WorkspaceState {
                             index: Arc::new(index),
                         });
+                        self.refresh_tree_watch_snapshot();
+                        self.last_tree_poll = Instant::now();
                         self.active_activity = Activity::Explorer;
                         self.sidebar_visible = true;
                         self.settings.remember_folder(&displayable_path(&root));

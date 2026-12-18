@@ -74,7 +74,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Horizontal editor tab strip above the code with file badges, dirty dots, hover close buttons, middle-click close and a `+` button for new files; the sidebar stays focused on files, search, Git and settings.
 - Quick file search with `Ctrl + P`.
 - Project-wide search and replace across files with case and regular-expression options, a confirmation step, unsaved-file skipping and automatic reload of open clean tabs.
-- External-change watcher: clean open files reload automatically when changed on disk; dirty tabs show a `Disk changed` chip and warning instead of silently merging.
+- External-change watcher: clean open files reload automatically when changed on disk; dirty tabs show a `Disk changed` chip and warning instead of silently merging. The file tree also refreshes automatically when files or folders are created, deleted or renamed externally.
 - Automatic workspace and session restoration: the last folder, saved open documents and active document return on the next launch (`--no-restore` opts out).
 - Optional **Auto-save** toggle in Settings for dirty saved files, with tabs showing a `Disk changed` conflict skipped until resolved.
 - Untitled-buffer recovery: unsaved Untitled drafts are snapshotted to `drafts.json` in the config folder and restored as dirty tabs on the next launch (`--no-restore` disables recovery).
@@ -243,6 +243,7 @@ Keep this checklist updated as work lands.
 - [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
 - [x] Project-wide replace with confirmation, unsaved-file skipping and clean-tab reload.
 - [x] External-change watcher: auto-reload clean open files and `Disk changed` conflict chip for dirty tabs.
+- [x] Workspace tree watcher: directory metadata polling auto-refreshes the file tree when files/folders are created, deleted or renamed externally.
 - [x] Auto-save option for dirty saved files and Untitled-buffer crash recovery (`drafts.json`).
 - [x] Session restore for the last workspace, saved open documents and active document.
 - [x] Save All and Revert File from Disk (with confirmation).
@@ -259,7 +260,6 @@ Keep this checklist updated as work lands.
 - [ ] Git diff viewer, branch switching, hunk staging, commit history and push/pull.
 - [ ] Inline conflict resolution/merge view for external changes.
 - [ ] Replace preview with per-match selection and cross-file undo.
-- [ ] Workspace tree watcher for external file creation/deletion (open files are already watched).
 - [ ] Formatter and linter integrations.
 - [ ] User themes/theme editor and per-workspace settings.
 - [ ] Unified task configuration (for example from `tasks.json`).
@@ -271,7 +271,7 @@ Keep this checklist updated as work lands.
 
 - Git integration supports status, per-file stage/unstage, Stage all and commit. It has no diff viewer, branch switching, hunk staging, push/pull or commit history yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
 - Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
-- External-change detection is a 900 ms poll of open saved files' modification time and size, not a full filesystem watcher. Same-size edits within one timestamp tick could be missed, and tree changes still need Refresh. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
+- External-change detection uses polling rather than a native filesystem watcher: open saved files are compared every 900 ms (modification time and size) and indexed directories every 1.2 s. Directory changes trigger a full workspace rescan, which can be costly in very large repositories, and same-size file edits within one timestamp tick could be missed. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
 - The task runner and console are one-way (no PTY or interactive stdin), support one task at a time, and kill only the direct child on stop. Console commands run through `cmd /C` on Windows and `sh -c` elsewhere, so interactive programs will not work; the last 50 commands are kept in history. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
 - Go to Symbol uses heuristic line scanning rather than a full parser.
