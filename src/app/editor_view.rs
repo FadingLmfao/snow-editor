@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::text::{CCursor, LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, Id, Key, Modifiers, Pos2, Rect, ScrollArea, Sense, Stroke,
-    Ui, UiBuilder, Vec2, pos2, scroll_area::ScrollBarVisibility, vec2,
+    self, Color32, CornerRadius, CursorIcon, Event, Id, Key, Modifiers, Pos2, Rect, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, scroll_area::ScrollBarVisibility, vec2,
 };
 
 use super::widgets::{self, FIND_INPUT_ID, FIND_REPLACE_ID};
@@ -319,7 +319,7 @@ impl SnowApp {
     fn show_editor_header(&mut self, ui: &mut Ui, rect: Rect, index: usize) {
         let palette = self.palette();
         let ctx = ui.ctx().clone();
-        let Some((title, language, dirty, line_ending, parent_label, indent_label)) =
+        let Some((title, language, dirty, disk_conflict, line_ending, parent_label, indent_label)) =
             self.tabs.get(index).map(|tab| {
                 let path = tab.doc.path().map(Path::to_path_buf);
                 let parent_label = match &path {
@@ -360,6 +360,7 @@ impl SnowApp {
                     tab.title.clone(),
                     tab.language,
                     tab.doc.is_dirty(),
+                    tab.disk_conflict,
                     tab.doc.line_ending(),
                     parent_label,
                     indent_label,
@@ -370,6 +371,7 @@ impl SnowApp {
         };
 
         let painter = ui.painter().with_clip_rect(rect);
+        let mut disk_conflict_clicked = false;
         let center_y = rect.center().y;
         let right_edge = rect.right() - 14.0;
 
@@ -420,6 +422,45 @@ impl SnowApp {
         if dirty {
             painter.circle_filled(pos2(after_title + 8.0, center_y), 3.0, palette.amber);
             after_title += 17.0;
+        }
+        if disk_conflict && after_title + 92.0 < meta_left {
+            let label =
+                painter.layout_no_wrap("Disk changed".to_owned(), sans(10.0), palette.amber);
+            let chip_rect = Rect::from_min_size(
+                pos2(after_title + 8.0, center_y - 10.0),
+                vec2(label.size().x + 20.0, 20.0),
+            );
+            let response = ui
+                .interact(
+                    chip_rect,
+                    ui.make_persistent_id("editor-disk-conflict"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(
+                    "This file changed on disk while you have unsaved edits. Clicking reverts to the on-disk version.",
+                );
+            let fill = if response.hovered() {
+                with_alpha(palette.amber, 0.22)
+            } else {
+                with_alpha(palette.amber, 0.12)
+            };
+            painter.rect_filled(chip_rect, CornerRadius::same(5), fill);
+            painter.rect_stroke(
+                chip_rect,
+                CornerRadius::same(5),
+                Stroke::new(1.0, with_alpha(palette.amber, 0.38)),
+                StrokeKind::Inside,
+            );
+            painter.galley(
+                pos2(chip_rect.left() + 10.0, center_y - label.size().y / 2.0),
+                label,
+                Color32::PLACEHOLDER,
+            );
+            after_title = chip_rect.right();
+            if response.clicked() {
+                disk_conflict_clicked = true;
+            }
         }
         let remaining = meta_left - after_title - 18.0;
         if remaining > 64.0 {
@@ -497,6 +538,9 @@ impl SnowApp {
                 tab.doc.set_line_ending(next);
             }
             self.push_status(format!("Line ending: {}", next.label()), StatusKind::Info);
+        } else if disk_conflict_clicked {
+            self.request_revert_active_file();
+            self.suppress_editor_input = true;
         }
     }
 

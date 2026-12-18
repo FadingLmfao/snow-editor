@@ -242,6 +242,52 @@ impl SnowApp {
                 self.force_search();
                 continue;
             }
+            if let Some(spec) = token.strip_prefix("searchreplace:") {
+                if let Some((query, replacement)) = spec.split_once(':') {
+                    self.active_activity = Activity::Search;
+                    self.sidebar_visible = true;
+                    self.search.query = query.to_owned();
+                    self.search.replace_query = replacement.to_owned();
+                    self.search.replace_open = true;
+                    self.search.replace_needs_focus = false;
+                    self.search.needs_focus = false;
+                    self.force_search();
+                }
+                continue;
+            }
+            if let Some(spec) = token.strip_prefix("replacedialog:") {
+                if let Some((query, replacement)) = spec.split_once(':') {
+                    self.active_activity = Activity::Search;
+                    self.sidebar_visible = true;
+                    self.search.query = query.to_owned();
+                    self.search.replace_query = replacement.to_owned();
+                    self.search.replace_open = true;
+                    self.search.replace_needs_focus = false;
+                    self.search.needs_focus = false;
+                    self.force_search();
+                    self.dialog = Some(Dialog::ReplaceAll {
+                        query: query.to_owned(),
+                        replacement: replacement.to_owned(),
+                        case_sensitive: false,
+                        use_regex: false,
+                        hits: 4,
+                        files: 2,
+                    });
+                    self.suppress_editor_input = true;
+                }
+                continue;
+            }
+            if let Some(spec) = token.strip_prefix("applyreplace:") {
+                if let Some((query, replacement)) = spec.split_once(':') {
+                    self.start_project_replace(
+                        query.to_owned(),
+                        replacement.to_owned(),
+                        false,
+                        false,
+                    );
+                }
+                continue;
+            }
             if let Some(line) = token.strip_prefix("cursor:") {
                 if let Ok(line) = line.parse::<usize>()
                     && self.jump_to_line(line).is_ok()
@@ -299,8 +345,20 @@ impl SnowApp {
                 self.request_git_refresh();
                 continue;
             }
+            if token == "gitcommit" {
+                self.active_activity = Activity::Git;
+                self.sidebar_visible = true;
+                self.request_git_commit_dialog();
+                continue;
+            }
             if token == "revert" {
                 self.request_revert_active_file();
+                continue;
+            }
+            if token == "diskconflict" {
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.disk_conflict = true;
+                }
                 continue;
             }
         }

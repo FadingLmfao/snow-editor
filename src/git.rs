@@ -122,6 +122,97 @@ fn git_output(args: &[&str], cwd: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn run_git_owned(args: &[String], cwd: &Path, context: &str) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "Git is not installed or not on PATH.".to_owned()
+        } else {
+            format!("Could not run git: {error}")
+        }
+    })?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let detail = if !stderr.is_empty() {
+        stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        format!("git exited with {}", output.status)
+    };
+    Err(format!("{context}: {detail}"))
+}
+
+fn has_head_commit(repo_root: &Path) -> bool {
+    Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+        .current_dir(repo_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Stage the given repository-relative paths, including deletions and new
+/// files (`git add -A -- <paths>`).
+pub fn stage_paths(repo_root: &Path, relative_paths: &[String]) -> Result<(), String> {
+    if relative_paths.is_empty() {
+        return Ok(());
+    }
+    let mut args: Vec<String> = vec!["add".to_owned(), "-A".to_owned(), "--".to_owned()];
+    args.extend(relative_paths.iter().cloned());
+    run_git_owned(&args, repo_root, "Could not stage files").map(|_| ())
+}
+
+/// Unstage the given repository-relative paths. Uses `git restore --staged`
+/// when a HEAD exists and falls back to `git rm --cached` in an unborn repo.
+pub fn unstage_paths(repo_root: &Path, relative_paths: &[String]) -> Result<(), String> {
+    if relative_paths.is_empty() {
+        return Ok(());
+    }
+    let mut args: Vec<String> = if has_head_commit(repo_root) {
+        vec!["restore".to_owned(), "--staged".to_owned(), "--".to_owned()]
+    } else {
+        vec![
+            "rm".to_owned(),
+            "--cached".to_owned(),
+            "-q".to_owned(),
+            "--ignore-unmatch".to_owned(),
+            "--".to_owned(),
+        ]
+    };
+    args.extend(relative_paths.iter().cloned());
+    run_git_owned(&args, repo_root, "Could not unstage files").map(|_| ())
+}
+
+/// Create a commit from the currently staged changes and return git's output.
+pub fn commit(repo_root: &Path, message: &str) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Commit message cannot be empty.".to_owned());
+    }
+    let args = vec!["commit".to_owned(), "-m".to_owned(), message.to_owned()];
+    let output = run_git_owned(&args, repo_root, "Commit failed")?;
+    Ok(output.trim().to_owned())
+}
+
 fn parse_status(output: &str, repo_root: &Path, workspace_root: &Path) -> GitStatus {
     let mut branch = String::from("unknown");
     let mut upstream = None;
@@ -468,6 +559,68 @@ UU conflict.rs
                 .entries
                 .iter()
                 .any(|entry| entry.display == "nested/file.txt" && entry.status == 'U')
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_unstage_and_commit_in_a_temporary_repository() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = scratch_dir("actions");
+        let run = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git runs")
+        };
+        if !run(&["init", "-q"]).status.success() {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        assert!(
+            run(&["config", "user.email", "snow@example.com"])
+                .status
+                .success()
+        );
+        assert!(run(&["config", "user.name", "Snow Tests"]).status.success());
+        fs::write(dir.join("a.txt"), "first\n").unwrap();
+        let repo = read_status(&dir).unwrap().repo_root;
+
+        stage_paths(&repo, &["a.txt".to_owned()]).unwrap();
+        let staged = read_status(&dir).unwrap();
+        let entry = staged
+            .entries
+            .iter()
+            .find(|entry| entry.relative == "a.txt")
+            .expect("a.txt is tracked");
+        assert!(entry.staged);
+        assert_eq!(entry.status, 'A');
+
+        let empty = commit(&repo, "   ").unwrap_err();
+        assert!(empty.contains("empty"), "{empty}");
+        let message = commit(&repo, "Add first file").unwrap();
+        assert!(message.contains("Add first file"), "{message}");
+        assert!(read_status(&dir).unwrap().entries.is_empty());
+
+        fs::write(dir.join("b.txt"), "second\n").unwrap();
+        stage_paths(&repo, &["b.txt".to_owned()]).unwrap();
+        let staged = read_status(&dir).unwrap();
+        assert!(
+            staged
+                .entries
+                .iter()
+                .any(|entry| entry.relative == "b.txt" && entry.staged && entry.status == 'A')
+        );
+        unstage_paths(&repo, &["b.txt".to_owned()]).unwrap();
+        let unstaged = read_status(&dir).unwrap();
+        assert!(
+            unstaged
+                .entries
+                .iter()
+                .any(|entry| entry.relative == "b.txt" && !entry.staged && entry.status == 'U')
         );
         let _ = fs::remove_dir_all(&dir);
     }

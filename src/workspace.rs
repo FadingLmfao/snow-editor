@@ -27,7 +27,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use regex::RegexBuilder;
+use regex::{NoExpand, RegexBuilder};
 
 /// Directory names that are never indexed or descended into.
 const IGNORED_DIRS: &[&str] = &[
@@ -791,6 +791,148 @@ pub fn search_workspace(
     }
 
     Ok(result)
+}
+
+/// Summary of a project-wide replacement run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplaceReport {
+    /// Files whose content was read and searched.
+    pub files_scanned: usize,
+    /// Files that were rewritten on disk.
+    pub files_changed: Vec<PathBuf>,
+    /// Total match occurrences replaced in rewritten files.
+    pub replacements: usize,
+    /// Files skipped because they have unsaved editor changes.
+    pub skipped_unsaved: usize,
+    /// Files that could not be written, with their error messages.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Replace every match of `query` in `index.files` with `replacement`.
+///
+/// Matching uses the same per-line, case and regex rules as
+/// [`search_workspace`]. Files listed in `unsaved_paths` are not modified and
+/// reported in `skipped_unsaved` when they contain a match. Literal mode treats
+/// `replacement` literally (including `$`); regex mode expands `$1`/`${name}`
+/// capture references. Line endings are preserved. Files that are unreadable,
+/// binary, oversized or not valid UTF-8 are skipped just like in search.
+pub fn replace_workspace(
+    index: &WorkspaceIndex,
+    query: &str,
+    replacement: &str,
+    options: &SearchOptions,
+    unsaved_paths: &[PathBuf],
+) -> Result<ReplaceReport, SearchError> {
+    let mut report = ReplaceReport::default();
+    if query.is_empty() {
+        return Ok(report);
+    }
+    let pattern = if options.use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let matcher = RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|error| {
+            SearchError::InvalidPattern(format!(
+                "`{query}` is not a valid regular expression: {error}"
+            ))
+        })?;
+    let unsaved_paths: Vec<PathBuf> = unsaved_paths
+        .iter()
+        .map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+    for path in &index.files {
+        let Ok(metadata) = fs::metadata(path) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.len() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(path) else {
+            continue;
+        };
+        if bytes.len() as u64 > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let sniff_len = bytes.len().min(BINARY_SNIFF_BYTES);
+        if bytes[..sniff_len].contains(&0) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        report.files_scanned += 1;
+        let (updated, replacements) =
+            replace_in_text(&text, &matcher, replacement, !options.use_regex);
+        if replacements == 0 || updated == text {
+            continue;
+        }
+        if unsaved_paths.iter().any(|unsaved| unsaved == path) {
+            report.skipped_unsaved += 1;
+            continue;
+        }
+        match fs::write(path, updated.as_bytes()) {
+            Ok(()) => {
+                report.files_changed.push(path.clone());
+                report.replacements += replacements;
+            }
+            Err(error) => report.failed.push((path.clone(), error.to_string())),
+        }
+    }
+    Ok(report)
+}
+
+fn replace_in_text(
+    text: &str,
+    matcher: &regex::Regex,
+    replacement: &str,
+    literal: bool,
+) -> (String, usize) {
+    let mut output = String::with_capacity(text.len());
+    let mut count = 0usize;
+    let mut rest = text;
+    while let Some(newline) = rest.find('\n') {
+        let segment = &rest[..=newline];
+        let (line, ending) = if let Some(stripped) = segment.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else {
+            (&segment[..segment.len() - 1], "\n")
+        };
+        let (replaced, replaced_count) = replace_line(line, matcher, replacement, literal);
+        output.push_str(&replaced);
+        output.push_str(ending);
+        count += replaced_count;
+        rest = &rest[newline + 1..];
+    }
+    if !rest.is_empty() {
+        let (replaced, replaced_count) = replace_line(rest, matcher, replacement, literal);
+        output.push_str(&replaced);
+        count += replaced_count;
+    }
+    (output, count)
+}
+
+fn replace_line(
+    line: &str,
+    matcher: &regex::Regex,
+    replacement: &str,
+    literal: bool,
+) -> (String, usize) {
+    let count = matcher.find_iter(line).count();
+    if count == 0 {
+        return (line.to_owned(), 0);
+    }
+    let replaced = if literal {
+        matcher
+            .replace_all(line, NoExpand(replacement))
+            .into_owned()
+    } else {
+        matcher.replace_all(line, replacement).into_owned()
+    };
+    (replaced, count)
 }
 
 /// Build the excerpt window for a match on one line.
@@ -2804,5 +2946,132 @@ mod tests {
         };
         assert_eq!(search_io.to_string(), "failed to read `C:\\f`: boom");
         assert!(std::error::Error::source(&search_io).is_some());
+    }
+
+    // ----- replace_workspace ------------------------------------------------
+
+    #[test]
+    fn replace_literal_preserves_endings_and_skips_unsaved_files() {
+        let dir = test_dir();
+        let first = write_file(
+            dir.path(),
+            "a.txt",
+            "Hello world\r\nhello again\r\nnothing here\r\n",
+        );
+        let second = write_file(dir.path(), "b.txt", "HELLO\n");
+        let index = scan_workspace(dir.path()).unwrap();
+
+        let report = replace_workspace(
+            &index,
+            "hello",
+            "$1 world",
+            &SearchOptions::default(),
+            std::slice::from_ref(&second),
+        )
+        .unwrap();
+        assert_eq!(report.files_scanned, 2);
+        assert_eq!(
+            report.files_changed,
+            vec![fs::canonicalize(&first).unwrap()]
+        );
+        assert_eq!(report.replacements, 2);
+        assert_eq!(report.skipped_unsaved, 1);
+        assert!(report.failed.is_empty());
+        // Literal mode treats `$1` literally and preserves CRLF endings.
+        assert_eq!(
+            fs::read_to_string(&first).unwrap(),
+            "$1 world world\r\n$1 world again\r\nnothing here\r\n"
+        );
+        // The unsaved file was left untouched.
+        assert_eq!(fs::read_to_string(&second).unwrap(), "HELLO\n");
+
+        // Case-sensitive replacement only touches the exact match.
+        let report = replace_workspace(
+            &index,
+            "HELLO",
+            "hi",
+            &SearchOptions {
+                case_sensitive: true,
+                ..SearchOptions::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            report.files_changed,
+            vec![fs::canonicalize(&second).unwrap()]
+        );
+        assert_eq!(fs::read_to_string(&second).unwrap(), "hi\n");
+    }
+
+    #[test]
+    fn replace_regex_expands_captures_per_line() {
+        let dir = test_dir();
+        let file = write_file(dir.path(), "code.rs", "let width = 10;\nlet height = 20;\n");
+        let index = scan_workspace(dir.path()).unwrap();
+        let report = replace_workspace(
+            &index,
+            r"let (\w+) = (\d+);",
+            "$1: $2",
+            &SearchOptions {
+                use_regex: true,
+                ..SearchOptions::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(report.replacements, 2);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "width: 10\nheight: 20\n"
+        );
+
+        // Anchors apply to lines, matching search semantics.
+        let anchored = replace_workspace(
+            &index,
+            "^width",
+            "WIDTH",
+            &SearchOptions {
+                use_regex: true,
+                ..SearchOptions::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(anchored.replacements, 1);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "WIDTH: 10\nheight: 20\n"
+        );
+    }
+
+    #[test]
+    fn replace_handles_binary_files_and_invalid_patterns() {
+        let dir = test_dir();
+        let binary = dir.path().join("blob.bin");
+        fs::write(&binary, b"hello\0hello").unwrap();
+        let text = write_file(dir.path(), "notes.txt", "hello\n");
+        let index = scan_workspace(dir.path()).unwrap();
+        let report =
+            replace_workspace(&index, "hello", "bye", &SearchOptions::default(), &[]).unwrap();
+        assert_eq!(report.files_changed, vec![fs::canonicalize(&text).unwrap()]);
+        assert_eq!(fs::read_to_string(&text).unwrap(), "bye\n");
+        assert_eq!(fs::read(binary).unwrap(), b"hello\0hello");
+
+        let error = replace_workspace(
+            &index,
+            "(",
+            "x",
+            &SearchOptions {
+                use_regex: true,
+                ..SearchOptions::default()
+            },
+            &[],
+        )
+        .unwrap_err();
+        assert!(matches!(error, SearchError::InvalidPattern(_)));
+        let empty = replace_workspace(&index, "", "x", &SearchOptions::default(), &[]).unwrap();
+        assert!(empty.files_changed.is_empty());
+        assert_eq!(empty.replacements, 0);
     }
 }

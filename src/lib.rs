@@ -14,4 +14,5 @@ pub mod symbols;
 pub mod syntax;
 pub mod task;
 pub mod theme;
+pub mod watch;
 pub mod workspace;

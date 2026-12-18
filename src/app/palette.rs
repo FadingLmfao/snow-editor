@@ -1008,6 +1008,19 @@ pub(super) enum Dialog {
         name: String,
         error: Option<String>,
     },
+    ReplaceAll {
+        query: String,
+        replacement: String,
+        case_sensitive: bool,
+        use_regex: bool,
+        hits: usize,
+        files: usize,
+    },
+    GitCommit {
+        message: String,
+        needs_focus: bool,
+        error: Option<String>,
+    },
     GoToLine {
         input: String,
         error: Option<String>,
@@ -1106,6 +1119,27 @@ impl SnowApp {
                 name,
                 error,
             } => self.show_revert_dialog(ctx, tab_id, name, error),
+            Dialog::ReplaceAll {
+                query,
+                replacement,
+                case_sensitive,
+                use_regex,
+                hits,
+                files,
+            } => self.show_replace_all_dialog(
+                ctx,
+                query,
+                replacement,
+                case_sensitive,
+                use_regex,
+                hits,
+                files,
+            ),
+            Dialog::GitCommit {
+                message,
+                needs_focus,
+                error,
+            } => self.show_git_commit_dialog(ctx, message, needs_focus, error),
             Dialog::GoToLine {
                 input,
                 error,
@@ -1836,6 +1870,316 @@ impl SnowApp {
                 tab_id,
                 name,
                 error,
+            });
+        }
+    }
+
+    fn show_git_commit_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        mut message: String,
+        needs_focus: bool,
+        error: Option<String>,
+    ) {
+        let palette = self.palette();
+        let width = 480.0;
+        let height = 232.0;
+        let staged = self
+            .git
+            .status()
+            .map(|status| status.entries.iter().filter(|entry| entry.staged).count())
+            .unwrap_or(0);
+        let branch = self
+            .git
+            .status()
+            .map(|status| status.branch.clone())
+            .unwrap_or_default();
+        let mut action: Option<u8> = None;
+        let (outside, ()) = dialog_frame(ctx, width, height, palette, |ui, rect| {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.text(
+                pos2(rect.left() + 24.0, rect.top() + 20.0),
+                Align2::LEFT_TOP,
+                "Commit staged changes",
+                crate::theme::medium(15.0),
+                palette.text,
+            );
+            let summary = format!(
+                "{} file{} staged on branch {}.",
+                staged,
+                if staged == 1 { "" } else { "s" },
+                if branch.is_empty() { "?" } else { &branch }
+            );
+            painter.text(
+                pos2(rect.left() + 24.0, rect.top() + 52.0),
+                Align2::LEFT_TOP,
+                summary,
+                sans(12.0),
+                palette.text_muted,
+            );
+            let input_rect = Rect::from_min_max(
+                pos2(rect.left() + 24.0, rect.top() + 76.0),
+                pos2(rect.right() - 24.0, rect.top() + 110.0),
+            );
+            let response = widgets::singleline_input(
+                ui,
+                "git-commit-input",
+                input_rect,
+                &mut message,
+                "Commit message",
+                sans(12.5),
+                14.0,
+                palette,
+            );
+            if needs_focus {
+                response.request_focus();
+                self.suppress_editor_input = true;
+            }
+            let input_focused = ui.memory(|memory| memory.has_focus(Id::new("git-commit-input")));
+            if input_focused && ui.input(|input| input.key_pressed(Key::Enter)) {
+                action = Some(1);
+            }
+            if let Some(error) = &error {
+                painter.text(
+                    pos2(rect.left() + 24.0, rect.top() + 120.0),
+                    Align2::LEFT_TOP,
+                    error.clone(),
+                    sans(11.0),
+                    palette.rose,
+                );
+            } else {
+                painter.text(
+                    pos2(rect.left() + 24.0, rect.top() + 120.0),
+                    Align2::LEFT_TOP,
+                    "This commits everything currently staged in the repository.",
+                    sans(11.0),
+                    palette.text_faint,
+                );
+            }
+            let buttons_y = rect.bottom() - 20.0 - 34.0;
+            let commit_rect = Rect::from_min_size(
+                pos2(rect.right() - 24.0 - 96.0, buttons_y),
+                vec2(96.0, 34.0),
+            );
+            let cancel_rect = Rect::from_min_size(
+                pos2(commit_rect.left() - 10.0 - 84.0, buttons_y),
+                vec2(84.0, 34.0),
+            );
+            if widgets::button(
+                ui,
+                "git-commit-confirm",
+                commit_rect,
+                "Commit",
+                Some(Icon::Check),
+                ButtonKind::Primary,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(1);
+            }
+            if widgets::button(
+                ui,
+                "git-commit-cancel",
+                cancel_rect,
+                "Cancel",
+                None,
+                ButtonKind::Ghost,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(0);
+            }
+        });
+        let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+        if outside || escape || action == Some(0) {
+            self.dismiss_dialog(ctx);
+            return;
+        }
+        if action == Some(1) {
+            if message.trim().is_empty() {
+                self.dialog = Some(Dialog::GitCommit {
+                    message,
+                    needs_focus: true,
+                    error: Some("Enter a commit message.".to_owned()),
+                });
+            } else if self
+                .git
+                .status()
+                .is_none_or(|status| !status.entries.iter().any(|entry| entry.staged))
+            {
+                self.dialog = Some(Dialog::GitCommit {
+                    message,
+                    needs_focus: true,
+                    error: Some("Nothing is staged to commit.".to_owned()),
+                });
+            } else {
+                self.start_git_commit(message);
+                self.dialog = None;
+                widgets::clear_text_focus(ctx);
+            }
+        } else {
+            self.dialog = Some(Dialog::GitCommit {
+                message,
+                needs_focus: false,
+                error,
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_replace_all_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        query: String,
+        replacement: String,
+        case_sensitive: bool,
+        use_regex: bool,
+        hits: usize,
+        files: usize,
+    ) {
+        let palette = self.palette();
+        let width = 520.0;
+        let height = 252.0;
+        let mut action: Option<u8> = None;
+        let (outside, ()) = dialog_frame(ctx, width, height, palette, |ui, rect| {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.text(
+                pos2(rect.left() + 24.0, rect.top() + 20.0),
+                Align2::LEFT_TOP,
+                "Replace across files?",
+                crate::theme::medium(15.0),
+                palette.text,
+            );
+            let heading = format!(
+                "{} match{} in {} file{} will be replaced:",
+                hits,
+                if hits == 1 { "" } else { "es" },
+                files,
+                if files == 1 { "" } else { "s" }
+            );
+            painter.text(
+                pos2(rect.left() + 24.0, rect.top() + 54.0),
+                Align2::LEFT_TOP,
+                heading,
+                sans(12.0),
+                palette.text_muted,
+            );
+            let preview_box = Rect::from_min_size(
+                pos2(rect.left() + 24.0, rect.top() + 82.0),
+                vec2(width - 48.0, 52.0),
+            );
+            widgets::paint_surface(ui, preview_box, 7, palette.input, palette.border);
+            let mode = match (use_regex, case_sensitive) {
+                (true, true) => "regex · Aa",
+                (true, false) => "regex",
+                (false, true) => "literal · Aa",
+                (false, false) => "literal",
+            };
+            let mode_galley =
+                painter.layout_no_wrap(mode.to_owned(), sans(9.5), palette.text_faint);
+            painter.galley(
+                pos2(
+                    preview_box.right() - 12.0 - mode_galley.size().x,
+                    preview_box.top() + 8.0,
+                ),
+                mode_galley,
+                Color32::PLACEHOLDER,
+            );
+            let query_galley = widgets::truncated_galley(
+                ctx,
+                if query.is_empty() { "(empty)" } else { &query },
+                mono(11.5),
+                palette.rose,
+                width - 170.0,
+            );
+            painter.galley(
+                pos2(preview_box.left() + 12.0, preview_box.top() + 8.0),
+                query_galley,
+                Color32::PLACEHOLDER,
+            );
+            let replacement_galley = widgets::truncated_galley(
+                ctx,
+                if replacement.is_empty() {
+                    "(empty)"
+                } else {
+                    &replacement
+                },
+                mono(11.5),
+                palette.green,
+                width - 170.0,
+            );
+            painter.galley(
+                pos2(preview_box.left() + 12.0, preview_box.top() + 28.0),
+                replacement_galley,
+                Color32::PLACEHOLDER,
+            );
+            let warning = painter.layout(
+                "Files with unsaved changes are skipped. Files are rewritten on disk; this cannot be undone automatically."
+                    .to_owned(),
+                sans(11.0),
+                palette.amber,
+                width - 48.0,
+            );
+            painter.galley(
+                pos2(rect.left() + 24.0, rect.top() + 146.0),
+                warning,
+                Color32::PLACEHOLDER,
+            );
+            let buttons_y = rect.bottom() - 20.0 - 34.0;
+            let replace_rect = Rect::from_min_size(
+                pos2(rect.right() - 24.0 - 112.0, buttons_y),
+                vec2(112.0, 34.0),
+            );
+            let cancel_rect = Rect::from_min_size(
+                pos2(replace_rect.left() - 10.0 - 84.0, buttons_y),
+                vec2(84.0, 34.0),
+            );
+            if widgets::button(
+                ui,
+                "replace-all-confirm",
+                replace_rect,
+                "Replace all",
+                Some(Icon::Replace),
+                ButtonKind::Danger,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(1);
+            }
+            if widgets::button(
+                ui,
+                "replace-all-cancel",
+                cancel_rect,
+                "Cancel",
+                None,
+                ButtonKind::Ghost,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(0);
+            }
+        });
+        let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+        if outside || escape || action == Some(0) {
+            self.dismiss_dialog(ctx);
+            return;
+        }
+        if action == Some(1) {
+            self.start_project_replace(query, replacement, case_sensitive, use_regex);
+            self.dialog = None;
+            widgets::clear_text_focus(ctx);
+        } else {
+            self.dialog = Some(Dialog::ReplaceAll {
+                query,
+                replacement,
+                case_sensitive,
+                use_regex,
+                hits,
+                files,
             });
         }
     }

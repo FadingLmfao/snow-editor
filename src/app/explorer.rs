@@ -24,7 +24,8 @@ use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::Language;
 use crate::theme::{Palette, ThemeKind, medium, mono, sans, with_alpha};
 use crate::workspace::{
-    SearchError, SearchOptions, SearchResult, WorkspaceIndex, search_workspace,
+    ReplaceReport, SearchError, SearchOptions, SearchResult, WorkspaceIndex, replace_workspace,
+    search_workspace,
 };
 
 const TREE_ROW_HEIGHT: f32 = 26.0;
@@ -54,16 +55,25 @@ struct SearchJob {
     key: SearchKey,
 }
 
+struct ReplaceJob {
+    rx: Receiver<Result<ReplaceReport, SearchError>>,
+    generation: u64,
+}
+
 #[derive(Default)]
 pub struct ProjectSearchState {
     pub query: String,
+    pub replace_query: String,
+    pub replace_open: bool,
     pub case_sensitive: bool,
     pub use_regex: bool,
     pub result: Option<SearchResult>,
     pub error: Option<String>,
     pub collapsed: HashSet<PathBuf>,
     pub needs_focus: bool,
+    pub replace_needs_focus: bool,
     job: Option<SearchJob>,
+    replace_job: Option<ReplaceJob>,
     result_key: Option<SearchKey>,
     last_edited: Option<Instant>,
 }
@@ -74,6 +84,7 @@ impl ProjectSearchState {
         self.error = None;
         self.result_key = None;
         self.job = None;
+        self.replace_job = None;
         self.last_edited = Some(Instant::now());
     }
 
@@ -190,6 +201,176 @@ impl SnowApp {
     pub(super) fn force_search(&mut self) {
         self.search.last_edited = Some(Instant::now() - SEARCH_DEBOUNCE - Duration::from_millis(5));
         self.search.result_key = None;
+    }
+
+    /// Poll the background replace worker and apply its report.
+    pub(super) fn advance_project_replace(&mut self, ctx: &egui::Context) {
+        let mut completed = None;
+        if let Some(job) = &self.search.replace_job {
+            match job.rx.try_recv() {
+                Ok(outcome) => completed = Some((outcome, job.generation)),
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(70));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.search.replace_job = None;
+                    self.push_toast(
+                        ToastKind::Error,
+                        "The replace worker stopped unexpectedly.".to_owned(),
+                    );
+                }
+            }
+        }
+        let Some((outcome, generation)) = completed else {
+            return;
+        };
+        self.search.replace_job = None;
+        if generation != self.workspace_generation {
+            return;
+        }
+        match outcome {
+            Ok(report) => self.finish_project_replace(report),
+            Err(error) => {
+                self.push_toast(ToastKind::Error, format!("Replace failed: {error}"));
+            }
+        }
+    }
+
+    fn finish_project_replace(&mut self, report: ReplaceReport) {
+        let mut reload_errors = 0usize;
+        for index in 0..self.tabs.len() {
+            let should_reload = {
+                let tab = &self.tabs[index];
+                !tab.doc.is_dirty()
+                    && tab
+                        .doc
+                        .path()
+                        .is_some_and(|path| report.files_changed.iter().any(|p| p == path))
+            };
+            if should_reload && self.reload_tab_preserving_cursor(index).is_err() {
+                reload_errors += 1;
+            }
+        }
+        let mut summary = format!(
+            "Replaced {} match{} in {} file{}",
+            report.replacements,
+            if report.replacements == 1 { "" } else { "es" },
+            report.files_changed.len(),
+            if report.files_changed.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        );
+        if report.skipped_unsaved > 0 {
+            summary.push_str(&format!(" · skipped {} unsaved", report.skipped_unsaved));
+        }
+        if !report.failed.is_empty() {
+            summary.push_str(&format!(" · {} failed", report.failed.len()));
+        }
+        if reload_errors > 0 {
+            summary.push_str(&format!(" · {reload_errors} reload error(s)"));
+        }
+        self.push_status(
+            summary,
+            if report.failed.is_empty() && reload_errors == 0 {
+                StatusKind::Success
+            } else {
+                StatusKind::Error
+            },
+        );
+        if let Some((path, error)) = report.failed.first() {
+            self.push_toast(
+                ToastKind::Error,
+                format!(
+                    "Could not update `{}`: {error}",
+                    displayable_path(path).display()
+                ),
+            );
+        }
+        self.force_search();
+        self.request_git_refresh();
+    }
+
+    pub(super) fn request_project_replace(&mut self) {
+        let Some(key) = self.current_search_key() else {
+            self.push_status("Type a search query first", StatusKind::Info);
+            return;
+        };
+        let current = self.search.result_key.as_ref() == Some(&key) && self.search.job.is_none();
+        let Some(result) = self.search.result.as_ref().filter(|_| current) else {
+            self.push_status(
+                "Wait for the search to finish before replacing",
+                StatusKind::Info,
+            );
+            return;
+        };
+        if result.hits.is_empty() {
+            self.push_status("No matches to replace", StatusKind::Info);
+            return;
+        }
+        if self.search.replace_job.is_some() {
+            self.push_status("A replace is already running", StatusKind::Info);
+            return;
+        }
+        let files = result
+            .hits
+            .iter()
+            .map(|hit| &hit.path)
+            .collect::<HashSet<_>>()
+            .len();
+        let hits = result.hits.len();
+        self.dialog = Some(Dialog::ReplaceAll {
+            query: key.query,
+            replacement: self.search.replace_query.clone(),
+            case_sensitive: key.case_sensitive,
+            use_regex: key.use_regex,
+            hits,
+            files,
+        });
+        self.suppress_editor_input = true;
+    }
+
+    pub(super) fn start_project_replace(
+        &mut self,
+        query: String,
+        replacement: String,
+        case_sensitive: bool,
+        use_regex: bool,
+    ) {
+        if self.search.replace_job.is_some() {
+            self.push_status("A replace is already running", StatusKind::Info);
+            return;
+        }
+        let Some(index) = self
+            .workspace
+            .as_ref()
+            .map(|state| std::sync::Arc::clone(&state.index))
+        else {
+            return;
+        };
+        let unsaved_paths: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.doc.is_dirty())
+            .filter_map(|tab| tab.doc.path().map(Path::to_path_buf))
+            .collect();
+        let generation = self.workspace_generation;
+        let (sender, receiver) = channel();
+        self.search.replace_job = Some(ReplaceJob {
+            rx: receiver,
+            generation,
+        });
+        self.push_status("Replacing across files…", StatusKind::Info);
+        thread::spawn(move || {
+            let options = SearchOptions {
+                case_sensitive,
+                use_regex,
+                max_results: 500,
+            };
+            let outcome = replace_workspace(&index, &query, &replacement, &options, &unsaved_paths);
+            let _ = sender.send(outcome);
+        });
     }
 
     // ---------------------------------------------------------------------
@@ -1071,8 +1252,67 @@ impl SnowApp {
             self.force_search();
         }
 
+        let replace_rect = Rect::from_min_max(
+            pos2(rect.left() + 12.0, input_rect.bottom() + 6.0),
+            pos2(rect.right() - 12.0, input_rect.bottom() + 38.0),
+        );
+        if self.search.replace_open {
+            let replace_button_rect = Rect::from_min_size(
+                pos2(replace_rect.right() - 92.0, replace_rect.top() + 1.0),
+                vec2(92.0, 30.0),
+            );
+            let replace_input_rect = Rect::from_min_max(
+                replace_rect.min,
+                pos2(replace_button_rect.left() - 8.0, replace_rect.max.y),
+            );
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    pos2(
+                        replace_input_rect.left() + 16.0,
+                        replace_input_rect.center().y,
+                    ),
+                    Vec2::splat(14.0),
+                ),
+                Icon::Replace,
+                IconStyle::new(palette.text_faint).stroke(1.4),
+            );
+            let replace_response = widgets::singleline_input(
+                ui,
+                "snow-search-replace-input",
+                replace_input_rect,
+                &mut self.search.replace_query,
+                "Replace with",
+                sans(12.0),
+                32.0,
+                palette,
+            );
+            if self.search.replace_needs_focus {
+                replace_response.request_focus();
+                self.search.replace_needs_focus = false;
+                self.suppress_editor_input = true;
+            }
+            if widgets::button(
+                ui,
+                "search-replace-all",
+                replace_button_rect,
+                "Replace all",
+                None,
+                ButtonKind::Secondary,
+                palette,
+            )
+            .clicked()
+            {
+                self.request_project_replace();
+            }
+        }
+
         // Options row.
-        let options_y = input_rect.bottom() + 9.0;
+        let options_y = if self.search.replace_open {
+            replace_rect.bottom() + 9.0
+        } else {
+            input_rect.bottom() + 9.0
+        };
         let mut x = rect.left() + 12.0;
         let case_rect = Rect::from_min_size(pos2(x, options_y), vec2(30.0, 24.0));
         let case = widgets::chip(
@@ -1095,6 +1335,18 @@ impl SnowApp {
             "Use regular expression",
             palette,
         );
+        x += 34.0;
+        let replace_toggle_rect = Rect::from_min_size(pos2(x, options_y), vec2(28.0, 24.0));
+        let replace_toggle = widgets::icon_button(
+            ui,
+            "search-toggle-replace",
+            replace_toggle_rect,
+            Icon::Replace,
+            self.search.replace_open,
+            Some("Replace in files"),
+            palette,
+        );
+        x += 32.0;
         let mut options_changed = false;
         if case.clicked() {
             self.search.case_sensitive = !self.search.case_sensitive;
@@ -1103,6 +1355,13 @@ impl SnowApp {
         if regex.clicked() {
             self.search.use_regex = !self.search.use_regex;
             options_changed = true;
+        }
+        if replace_toggle.clicked() {
+            self.search.replace_open = !self.search.replace_open;
+            if self.search.replace_open {
+                self.search.replace_needs_focus = true;
+            }
+            self.suppress_editor_input = true;
         }
         if options_changed {
             self.mark_search_dirty();
@@ -1174,7 +1433,7 @@ impl SnowApp {
             );
         } else if self.search.query.trim().is_empty() {
             let hint = ui.painter().layout(
-                "Type to search every file in the folder.\nToggle Aa for case and .* for regular expressions.".to_owned(),
+                "Type to search every file in the folder.\nToggle Aa for case, .* for regular expressions, or replace matches across files.".to_owned(),
                 sans(11.5),
                 palette.text_faint,
                 rect.width() - 40.0,

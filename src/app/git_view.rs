@@ -6,11 +6,13 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Rect, ScrollArea, Sense, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use super::SnowApp;
-use super::widgets;
+use super::palette::Dialog;
+use super::widgets::{self, ButtonKind};
+use super::{SnowApp, StatusKind, ToastKind};
 use crate::git::{self, GitStatus, status_label};
 use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::theme::{Palette, medium, mono, sans, with_alpha};
@@ -20,12 +22,32 @@ struct GitJob {
     generation: u64,
 }
 
+pub(super) enum GitAction {
+    Stage {
+        repo_root: PathBuf,
+        paths: Vec<String>,
+    },
+    Unstage {
+        repo_root: PathBuf,
+        paths: Vec<String>,
+    },
+    Commit {
+        repo_root: PathBuf,
+        message: String,
+    },
+}
+
+struct GitActionOutcome {
+    message: String,
+}
+
 #[derive(Default)]
 pub(super) struct GitState {
     status: Option<GitStatus>,
     error: Option<String>,
     loading: bool,
     job: Option<GitJob>,
+    action_job: Option<Receiver<Result<GitActionOutcome, String>>>,
     pending_refresh: bool,
 }
 
@@ -75,6 +97,7 @@ impl GitState {
         self.error = None;
         self.loading = false;
         self.job = None;
+        self.action_job = None;
         self.pending_refresh = false;
     }
 }
@@ -114,6 +137,27 @@ impl SnowApp {
 
     /// Poll the Git worker; called once per frame before drawing.
     pub(super) fn advance_git(&mut self, ctx: &egui::Context) {
+        let mut action_outcome: Option<Result<GitActionOutcome, String>> = None;
+        if let Some(receiver) = &self.git.action_job {
+            match receiver.try_recv() {
+                Ok(outcome) => action_outcome = Some(outcome),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    action_outcome =
+                        Some(Err("The Git action worker stopped unexpectedly.".to_owned()));
+                }
+            }
+        }
+        if let Some(outcome) = action_outcome {
+            self.git.action_job = None;
+            match outcome {
+                Ok(outcome) => {
+                    self.push_status(outcome.message, StatusKind::Success);
+                }
+                Err(error) => self.push_toast(ToastKind::Error, error),
+            }
+            self.request_git_refresh();
+        }
         let mut completed: Option<(Result<GitStatus, String>, u64)> = None;
         let mut disconnected = false;
         if let Some(job) = &self.git.job {
@@ -153,11 +197,94 @@ impl SnowApp {
                 self.request_git_refresh();
             }
         }
-        if self.git.job.is_some() {
+        if self.git.job.is_some() || self.git.action_job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         } else if self.git.pending_refresh {
             self.request_git_refresh();
         }
+    }
+
+    pub(super) fn start_git_action(&mut self, action: GitAction) {
+        if self.git.action_job.is_some() {
+            self.push_status("A Git action is already running", StatusKind::Info);
+            return;
+        }
+        let pending = match &action {
+            GitAction::Stage { paths, .. } => format!(
+                "Staging {} file{}…",
+                paths.len(),
+                if paths.len() == 1 { "" } else { "s" }
+            ),
+            GitAction::Unstage { paths, .. } => format!(
+                "Unstaging {} file{}…",
+                paths.len(),
+                if paths.len() == 1 { "" } else { "s" }
+            ),
+            GitAction::Commit { .. } => "Committing…".to_owned(),
+        };
+        let (sender, receiver) = channel();
+        self.git.action_job = Some(receiver);
+        self.push_status(pending, StatusKind::Info);
+        thread::spawn(move || {
+            let outcome = match action {
+                GitAction::Stage { repo_root, paths } => {
+                    git::stage_paths(&repo_root, &paths).map(|()| GitActionOutcome {
+                        message: format!(
+                            "Staged {} file{}",
+                            paths.len(),
+                            if paths.len() == 1 { "" } else { "s" }
+                        ),
+                    })
+                }
+                GitAction::Unstage { repo_root, paths } => git::unstage_paths(&repo_root, &paths)
+                    .map(|()| GitActionOutcome {
+                        message: format!(
+                            "Unstaged {} file{}",
+                            paths.len(),
+                            if paths.len() == 1 { "" } else { "s" }
+                        ),
+                    }),
+                GitAction::Commit { repo_root, message } => {
+                    git::commit(&repo_root, &message).map(|output| GitActionOutcome {
+                        message: output.lines().next().unwrap_or("Committed").to_owned(),
+                    })
+                }
+            };
+            let _ = sender.send(outcome);
+        });
+    }
+
+    pub(super) fn request_git_commit_dialog(&mut self) {
+        if self.workspace.is_none() {
+            self.push_status("Open a folder before committing", StatusKind::Info);
+            return;
+        }
+        let Some(status) = self.git.status() else {
+            self.push_status("Git status is still loading", StatusKind::Info);
+            return;
+        };
+        let staged = status.entries.iter().filter(|entry| entry.staged).count();
+        if staged == 0 {
+            self.push_status(
+                "Nothing staged to commit — stage a file first",
+                StatusKind::Info,
+            );
+            return;
+        }
+        self.dialog = Some(Dialog::GitCommit {
+            message: String::new(),
+            needs_focus: true,
+            error: None,
+        });
+        self.suppress_editor_input = true;
+    }
+
+    pub(super) fn start_git_commit(&mut self, message: String) {
+        let Some(repo_root) = self.git.status().map(|status| status.repo_root.clone()) else {
+            self.push_toast(ToastKind::Error, "Git repository is not ready.".to_owned());
+            return;
+        };
+        self.start_git_action(GitAction::Commit { repo_root, message });
     }
 
     pub(super) fn show_git_panel(&mut self, ui: &mut Ui, rect: Rect) {
@@ -165,6 +292,12 @@ impl SnowApp {
         let ctx = ui.ctx().clone();
         let mut refresh_clicked = false;
         let mut clicked_path: Option<PathBuf> = None;
+        enum PanelAction {
+            Stage(Vec<String>),
+            Unstage(Vec<String>),
+            OpenCommit,
+        }
+        let mut panel_action: Option<PanelAction> = None;
 
         if self.workspace.is_none() {
             let mut y = rect.top() + 36.0;
@@ -273,9 +406,63 @@ impl SnowApp {
                 refresh_clicked = true;
             }
 
-            // Changes header.
+            // Stage-all and commit actions.
             let entries = &status.entries;
-            let changes_y = card.bottom() + 16.0;
+            let staged_count = entries.iter().filter(|entry| entry.staged).count();
+            let unstaged_paths: Vec<String> = entries
+                .iter()
+                .filter(|entry| !entry.staged)
+                .map(|entry| entry.relative.clone())
+                .collect();
+            let mut changes_y = card.bottom() + 16.0;
+            if !entries.is_empty() {
+                let actions_y = card.bottom() + 10.0;
+                let stage_all_rect =
+                    Rect::from_min_size(pos2(rect.left() + 12.0, actions_y), vec2(86.0, 28.0));
+                let commit_rect = Rect::from_min_size(
+                    pos2(rect.right() - 12.0 - 96.0, actions_y),
+                    vec2(96.0, 28.0),
+                );
+                if widgets::button(
+                    ui,
+                    "git-stage-all",
+                    stage_all_rect,
+                    "Stage all",
+                    None,
+                    ButtonKind::Secondary,
+                    palette,
+                )
+                .clicked()
+                    && !unstaged_paths.is_empty()
+                {
+                    panel_action = Some(PanelAction::Stage(unstaged_paths.clone()));
+                }
+                let commit_label = if staged_count > 0 {
+                    format!("Commit ({staged_count})")
+                } else {
+                    "Commit".to_owned()
+                };
+                if widgets::button(
+                    ui,
+                    "git-commit",
+                    commit_rect,
+                    &commit_label,
+                    None,
+                    if staged_count > 0 {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                    palette,
+                )
+                .clicked()
+                {
+                    panel_action = Some(PanelAction::OpenCommit);
+                }
+                changes_y = card.bottom() + 48.0;
+            }
+
+            // Changes header.
             let label =
                 widgets::tracked_galley(&ctx, "CHANGES", medium(9.0), palette.text_faint, 1.4);
             ui.painter().galley(
@@ -325,6 +512,7 @@ impl SnowApp {
                 );
             } else {
                 let mut clicked_in_list: Option<PathBuf> = None;
+                let mut row_action: Option<(bool, Vec<String>)> = None;
                 ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(list_rect), |ui| {
                     ScrollArea::vertical()
                         .id_salt("snow-git-scroll")
@@ -344,9 +532,29 @@ impl SnowApp {
                                         entry.relative,
                                         status_label(entry.status)
                                     ));
+                                let action_rect = Rect::from_min_size(
+                                    pos2(
+                                        row_rect.right() - 12.0 - 52.0,
+                                        row_rect.center().y - 10.0,
+                                    ),
+                                    vec2(52.0, 20.0),
+                                );
+                                let action_response = ui
+                                    .interact(
+                                        action_rect,
+                                        Id::new(("git-row-action", entry.relative.as_str())),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text(if entry.staged {
+                                        "Unstage this file"
+                                    } else {
+                                        "Stage this file"
+                                    });
+                                let row_hovered = response.hovered() && !action_response.hovered();
                                 let painter = ui.painter().with_clip_rect(row_rect);
                                 let pill = row_rect.shrink2(vec2(8.0, 1.0));
-                                if response.hovered() {
+                                if row_hovered {
                                     painter.rect_filled(pill, CornerRadius::same(6), palette.hover);
                                 }
                                 let color = git_status_color(entry.status, palette);
@@ -372,12 +580,12 @@ impl SnowApp {
                                     badge_galley,
                                     Color32::PLACEHOLDER,
                                 );
-                                let max_width = (row_rect.right() - 38.0 - 34.0).max(30.0);
+                                let max_width = (row_rect.right() - 38.0 - 68.0).max(30.0);
                                 let name_galley = widgets::truncated_galley(
                                     &ctx,
                                     &entry.display,
                                     sans(11.5),
-                                    if response.hovered() {
+                                    if row_hovered {
                                         palette.text
                                     } else {
                                         palette.text_muted
@@ -392,27 +600,54 @@ impl SnowApp {
                                     name_galley,
                                     Color32::PLACEHOLDER,
                                 );
-                                if entry.staged {
-                                    let staged_galley = painter.layout_no_wrap(
-                                        "staged".to_owned(),
-                                        sans(9.0),
-                                        palette.text_faint,
-                                    );
-                                    painter.galley(
-                                        pos2(
-                                            row_rect.right() - 12.0 - staged_galley.size().x,
-                                            row_rect.center().y - staged_galley.size().y / 2.0,
-                                        ),
-                                        staged_galley,
-                                        Color32::PLACEHOLDER,
-                                    );
+                                painter.rect_filled(
+                                    action_rect,
+                                    CornerRadius::same(5),
+                                    if action_response.hovered() {
+                                        palette.hover
+                                    } else {
+                                        palette.raised
+                                    },
+                                );
+                                painter.rect_stroke(
+                                    action_rect,
+                                    CornerRadius::same(5),
+                                    Stroke::new(1.0, palette.border),
+                                    StrokeKind::Inside,
+                                );
+                                let action_galley = painter.layout_no_wrap(
+                                    if entry.staged { "Unstage" } else { "Stage" }.to_owned(),
+                                    sans(9.0),
+                                    if action_response.hovered() {
+                                        palette.text
+                                    } else {
+                                        palette.text_muted
+                                    },
+                                );
+                                painter.galley(
+                                    pos2(
+                                        action_rect.center().x - action_galley.size().x / 2.0,
+                                        action_rect.center().y - action_galley.size().y / 2.0,
+                                    ),
+                                    action_galley,
+                                    Color32::PLACEHOLDER,
+                                );
+                                if action_response.clicked() {
+                                    row_action = Some((entry.staged, vec![entry.relative.clone()]));
                                 }
-                                if response.clicked() {
+                                if response.clicked() && !action_response.hovered() {
                                     clicked_in_list = Some(entry.path.clone());
                                 }
                             }
                         });
                 });
+                if let Some((was_staged, paths)) = row_action {
+                    panel_action = Some(if was_staged {
+                        PanelAction::Unstage(paths)
+                    } else {
+                        PanelAction::Stage(paths)
+                    });
+                }
                 clicked_path = clicked_in_list;
             }
         } else if let Some(error) = self.git.error() {
@@ -484,6 +719,20 @@ impl SnowApp {
         if let Some(path) = clicked_path {
             widgets::clear_text_focus(&ctx);
             self.open_file(&path);
+            self.suppress_editor_input = true;
+        }
+        if let Some(action) = panel_action
+            && let Some(repo_root) = self.git.status().map(|status| status.repo_root.clone())
+        {
+            match action {
+                PanelAction::Stage(paths) => {
+                    self.start_git_action(GitAction::Stage { repo_root, paths })
+                }
+                PanelAction::Unstage(paths) => {
+                    self.start_git_action(GitAction::Unstage { repo_root, paths })
+                }
+                PanelAction::OpenCommit => self.request_git_commit_dialog(),
+            }
             self.suppress_editor_input = true;
         }
     }

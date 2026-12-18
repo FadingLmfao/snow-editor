@@ -32,6 +32,14 @@ Snow Editor features a minimal, floating-window design with two carefully design
 |---|---|
 | ![Search](docs/screenshots/project-search.png) | ![Tasks](docs/screenshots/tasks.png) |
 
+| Project Replace | Replace Confirmation |
+|---|---|
+| ![Replace](docs/screenshots/search-replace.png) | ![Replace confirmation](docs/screenshots/replace-confirm.png) |
+
+| Git Commit | Disk Change Warning |
+|---|---|
+| ![Git commit](docs/screenshots/git-commit.png) | ![Disk conflict](docs/screenshots/disk-conflict.png) |
+
 | Keyboard Shortcuts | Settings |
 |---|---|
 | ![Shortcuts](docs/screenshots/shortcuts.png) | ![Settings](docs/screenshots/settings.png) |
@@ -61,9 +69,10 @@ Snow Editor already includes a range of tools for everyday development.
 - Built-in file explorer with create, rename and delete for files and folders.
 - Multiple open documents with dirty indicators, quick close and reopen.
 - Quick file search with `Ctrl + P`.
-- Project-wide search with regular expression support.
+- Project-wide search and replace across files with case and regular-expression options, a confirmation step, unsaved-file skipping and automatic reload of open clean tabs.
+- External-change watcher: clean open files reload automatically when changed on disk; dirty tabs show a `Disk changed` chip and warning instead of silently merging.
 - Automatic workspace and session restoration: the last folder, saved open documents and active document return on the next launch (`--no-restore` opts out).
-- Git integration: branch, upstream and ahead/behind status in a sidebar Git panel, changed-file list with staged badges, and modification markers on files in the tree. Clicking a changed file opens it.
+- Git integration: branch, upstream and ahead/behind status in a sidebar Git panel; changed-file list with status badges; per-file Stage/Unstage, Stage all and a Commit dialog; modification markers on files in the tree and a branch/change-count footer. Clicking a changed file opens it.
 - Save all dirty documents (`Ctrl + Alt + S`) and revert a file from disk with a confirmation dialog.
 
 **Developer Tools**
@@ -150,7 +159,7 @@ Additional language support may be introduced as development continues.
 - Windows 11 (primary development and tested platform).
 - Rust 1.93 or newer.
 - Cargo.
-- Git on `PATH` for the Git panel and Git status refresh (optional; the editor works without it).
+- Git on `PATH` for the Git panel, staging and commits (optional; the editor works without it). Committing also requires a configured Git identity.
 
 Linux and macOS have fallback support but have not yet been fully tested.
 
@@ -189,7 +198,7 @@ The compiled executable will be available in `target/release/`.
 
 Snow Editor is an early-stage project and is actively being developed.
 
-The core editing experience, workspace management, search, themes, developer tools, Git status integration, task runner and session restoration are already implemented.
+The core editing experience, workspace management, search and replace, themes, developer tools, Git status/staging/commit, task runner, external-change watching and session restoration are already implemented.
 
 However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
 
@@ -213,7 +222,7 @@ Keep this checklist updated as work lands.
 
 **Done**
 - [x] Fast custom editor surface, virtualized rendering and syntax highlighting.
-- [x] File explorer, quick open, project-wide regex search and file operations.
+- [x] File explorer, quick open, project-wide regex search/replace and file operations.
 - [x] Nocturne and Porcelain themes plus adjustable font size and indentation.
 - [x] Find and replace, undo/redo grouping, auto-indent and bracket closing.
 - [x] SVG icon system: 40 editable assets in `assets/icons/`.
@@ -221,7 +230,9 @@ Keep this checklist updated as work lands.
 - [x] Go to Symbol (`Ctrl + T` / `@`).
 - [x] Task runner with streaming output drawer for Cargo and scripts.
 - [x] Command palette and command icons for all new actions.
-- [x] Git sidebar panel (branch, upstream, ahead/behind, changed files, staging badges) with tree markers and footer branch indicator.
+- [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
+- [x] Project-wide replace with confirmation, unsaved-file skipping and clean-tab reload.
+- [x] External-change watcher: auto-reload clean open files and `Disk changed` conflict chip for dirty tabs.
 - [x] Session restore for the last workspace, saved open documents and active document.
 - [x] Save All and Revert File from Disk (with confirmation).
 - [x] Click-to-rebind keyboard shortcuts, conflict detection, `Reset all` and persisted `keybindings` settings.
@@ -233,10 +244,11 @@ Keep this checklist updated as work lands.
 - [ ] Integrated terminal with a PTY and prepared stdin tasks.
 - [ ] Debugger integration (DAP) and breakpoints.
 - [ ] Multi-cursor editing and column selection.
-- [ ] Project-wide replace across files.
-- [ ] File watcher and automatic reload when files change externally.
 - [ ] Code folding and word wrap.
-- [ ] Git actions beyond status: diff view, stage/unstage, commit and branch switching.
+- [ ] Git diff viewer, branch switching, hunk staging, commit history and push/pull.
+- [ ] Inline conflict resolution/merge view for external changes.
+- [ ] Replace preview with per-match selection and cross-file undo.
+- [ ] Workspace tree watcher for external file creation/deletion (open files are already watched).
 - [ ] Formatter and linter integrations.
 - [ ] Auto-save option and untitled-buffer recovery.
 - [ ] User themes/theme editor and per-workspace settings.
@@ -247,14 +259,16 @@ Keep this checklist updated as work lands.
 
 ### Known Limitations
 
-- Git integration is read-only status: the panel shows branch and working-tree changes but does not stage, commit, diff or switch branches. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message.
+- Git integration supports status, per-file stage/unstage, Stage all and commit. It has no diff viewer, branch switching, hunk staging, push/pull or commit history yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
+- Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
+- External-change detection is a 900 ms poll of open saved files' modification time and size, not a full filesystem watcher. Same-size edits within one timestamp tick could be missed, and tree changes still need Refresh. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - The task runner is one-way (no PTY or interactive stdin), supports one task at a time, and kills only the direct child on stop. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
 - Go to Symbol uses heuristic line scanning rather than a full parser.
 - Bracket matching handles literal bracket characters and does not skip brackets inside strings or comments.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
 - Session restore reopens saved documents only; unsaved Untitled buffers are not persisted.
 - Shortcut rebinding covers commands listed in the Keyboard Shortcuts sheet; custom overrides are saved in `settings.json`.
-- No extension system, LSP, debugger, terminal, multi-cursor or source-control write actions yet.
+- No extension system, LSP, debugger, terminal, multi-cursor, diff viewer, branch switching or push/pull yet.
 
 ---
 

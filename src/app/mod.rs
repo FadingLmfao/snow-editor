@@ -31,6 +31,7 @@ use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE, Settings};
 use crate::editor::{Document, Position};
 use crate::syntax::{Highlighter, Language};
 use crate::theme::{Palette, ThemeKind, apply_theme, install_fonts};
+use crate::watch::{self, FileStamp, WatchAction};
 use crate::workspace::{self, WorkspaceError, WorkspaceIndex};
 
 use commands::CommandId;
@@ -167,6 +168,10 @@ pub struct Tab {
     pub max_cols_version: u64,
     /// Cached matching-bracket pair for (document version, cursor).
     pub bracket_cache: Option<BracketCache>,
+    /// Last known on-disk fingerprint for this document.
+    pub disk_stamp: Option<FileStamp>,
+    /// Set when the file changed on disk while the buffer has unsaved edits.
+    pub disk_conflict: bool,
 }
 
 impl Tab {
@@ -176,6 +181,7 @@ impl Tab {
             .map(Language::from_path)
             .unwrap_or(Language::PlainText);
         apply_editor_settings(&mut doc, language, settings);
+        let disk_stamp = doc.path().and_then(FileStamp::read);
         Self {
             id,
             doc,
@@ -189,6 +195,8 @@ impl Tab {
             max_display_cols: 0,
             max_cols_version: u64::MAX,
             bracket_cache: None,
+            disk_stamp,
+            disk_conflict: false,
         }
     }
 
@@ -244,6 +252,7 @@ pub struct SnowApp {
     editor_rect: Rect,
     suppress_editor_input: bool,
     last_title: String,
+    last_disk_poll: Instant,
     #[cfg(debug_assertions)]
     fixture_screenshot: Option<FixtureScreenshot>,
 }
@@ -285,6 +294,7 @@ impl SnowApp {
             editor_rect: Rect::NOTHING,
             suppress_editor_input: false,
             last_title: String::new(),
+            last_disk_poll: Instant::now(),
             #[cfg(debug_assertions)]
             fixture_screenshot: None,
         };
@@ -581,6 +591,105 @@ impl SnowApp {
         self.selected_entry = Some(path.to_path_buf());
     }
 
+    /// Poll open files for external edits, auto-reloading clean buffers and
+    /// flagging conflicts for dirty ones. Called once per frame.
+    pub(super) fn advance_file_watch(&mut self, ctx: &Context) {
+        let interval = Duration::from_millis(900);
+        let elapsed = self.last_disk_poll.elapsed();
+        if elapsed < interval {
+            ctx.request_repaint_after(interval - elapsed);
+            return;
+        }
+        self.last_disk_poll = Instant::now();
+        if !self.tabs.iter().any(|tab| tab.doc.path().is_some()) {
+            return;
+        }
+        enum WatchEvent {
+            Reloaded(String),
+            Deleted(String),
+            Conflict(String),
+        }
+        let mut events: Vec<WatchEvent> = Vec::new();
+        let mut reload_errors: Vec<String> = Vec::new();
+        let mut reloaded_any = false;
+        for index in 0..self.tabs.len() {
+            let Some(path) = self.tabs[index].doc.path().map(Path::to_path_buf) else {
+                continue;
+            };
+            let current = FileStamp::read(&path);
+            let previous = self.tabs[index].disk_stamp;
+            let dirty = self.tabs[index].doc.is_dirty();
+            match watch::decide(previous, current, dirty) {
+                WatchAction::Unchanged => {}
+                WatchAction::Reload => match self.reload_tab_preserving_cursor(index) {
+                    Ok(()) => {
+                        reloaded_any = true;
+                        events.push(WatchEvent::Reloaded(self.tabs[index].title.clone()));
+                    }
+                    Err(error) => reload_errors.push(format!(
+                        "Could not reload {}: {error}",
+                        self.tabs[index].title
+                    )),
+                },
+                WatchAction::Conflict => {
+                    let tab = &mut self.tabs[index];
+                    tab.disk_stamp = current;
+                    if !tab.disk_conflict {
+                        tab.disk_conflict = true;
+                        events.push(WatchEvent::Conflict(tab.title.clone()));
+                    }
+                }
+                WatchAction::Missing => {
+                    let tab = &mut self.tabs[index];
+                    tab.disk_stamp = None;
+                    if tab.doc.is_dirty() {
+                        if !tab.disk_conflict {
+                            tab.disk_conflict = true;
+                            events.push(WatchEvent::Conflict(tab.title.clone()));
+                        }
+                    } else {
+                        events.push(WatchEvent::Deleted(tab.title.clone()));
+                    }
+                }
+            }
+        }
+        for event in events {
+            match event {
+                WatchEvent::Reloaded(name) => {
+                    self.push_status(
+                        format!("Reloaded {name} (changed on disk)"),
+                        StatusKind::Info,
+                    );
+                    self.push_toast(
+                        ToastKind::Info,
+                        format!("{name} changed on disk and was reloaded."),
+                    );
+                }
+                WatchEvent::Deleted(name) => {
+                    self.push_toast(ToastKind::Warning, format!("{name} was deleted from disk."));
+                }
+                WatchEvent::Conflict(name) => {
+                    self.push_toast(
+                        ToastKind::Warning,
+                        format!(
+                            "{name} changed on disk while you have unsaved edits. Saving will overwrite it; use Revert File from Disk to reload."
+                        ),
+                    );
+                }
+            }
+        }
+        for error in reload_errors {
+            self.push_toast(ToastKind::Error, error);
+        }
+        if reloaded_any {
+            self.search.invalidate_results();
+            self.request_git_refresh();
+        }
+        if self.tabs.iter().any(|tab| tab.doc.path().is_some()) {
+            ctx.request_repaint_after(interval);
+        }
+    }
+
     fn persist_settings(&mut self) {
         if let Err(error) = self.settings.save() {
             self.push_toast(
@@ -846,6 +955,8 @@ impl SnowApp {
         match tab.doc.save() {
             Ok(()) => {
                 let name = tab.title.clone();
+                tab.disk_stamp = tab.doc.path().and_then(FileStamp::read);
+                tab.disk_conflict = false;
                 self.push_status(format!("Saved {name}"), StatusKind::Success);
                 // On-disk contents changed: any visible project-search hits are
                 // now potentially stale, so let the worker re-run.
@@ -951,8 +1062,41 @@ impl SnowApp {
         tab.blink_reset = Instant::now();
         tab.max_cols_version = u64::MAX;
         tab.bracket_cache = None;
+        tab.disk_stamp = tab.doc.path().and_then(FileStamp::read);
+        tab.disk_conflict = false;
         self.push_status(format!("Reverted {title}"), StatusKind::Success);
         self.request_git_refresh();
+        Ok(())
+    }
+
+    /// Reload a tab from disk while keeping its cursor near where it was.
+    /// Used by external-change reloads and project-wide replace; clears
+    /// highlight/find/bracket caches and leaves the undo history fresh.
+    pub(super) fn reload_tab_preserving_cursor(&mut self, index: usize) -> Result<(), String> {
+        let Some(tab) = self.tabs.get(index) else {
+            return Err("That document is no longer open.".to_owned());
+        };
+        let path = tab
+            .doc
+            .path()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "This document has never been saved.".to_owned())?;
+        let language = tab.language;
+        let old_cursor = tab.doc.cursor();
+        let mut document = Document::from_path(&path).map_err(|error| error.to_string())?;
+        apply_editor_settings(&mut document, language, &self.settings);
+        let line = old_cursor.line.min(document.line_count().saturating_sub(1));
+        let column = old_cursor.column.min(document.line(line).chars().count());
+        document.set_cursor(Position::new(line, column), false);
+        let tab = &mut self.tabs[index];
+        tab.doc = document;
+        tab.highlight.clear();
+        tab.find.invalidate();
+        tab.blink_reset = Instant::now();
+        tab.max_cols_version = u64::MAX;
+        tab.bracket_cache = None;
+        tab.disk_stamp = FileStamp::read(&path);
+        tab.disk_conflict = false;
         Ok(())
     }
 
@@ -1018,6 +1162,8 @@ impl SnowApp {
             };
             tab.doc.update_path(canonical.clone());
             tab.sync_after_path_change(&canonical, &self.settings);
+            tab.disk_stamp = FileStamp::read(&canonical);
+            tab.disk_conflict = false;
         }
         self.selected_entry = Some(canonical.clone());
         if self
@@ -1439,6 +1585,8 @@ impl SnowApp {
             if let Some(updated) = updated {
                 tab.doc.update_path(updated.clone());
                 tab.sync_after_path_change(&updated, &settings);
+                tab.disk_stamp = FileStamp::read(&updated);
+                tab.disk_conflict = false;
             }
         }
         let remapped: Vec<(PathBuf, PathBuf)> = self
@@ -1610,6 +1758,8 @@ impl eframe::App for SnowApp {
         self.advance_task(ctx);
         self.advance_git(ctx);
         self.advance_project_search(ctx);
+        self.advance_project_replace(ctx);
+        self.advance_file_watch(ctx);
         self.prune_transient(ctx);
 
         if ctx.input(|input| input.viewport().close_requested()) && !self.closing_now {
