@@ -72,6 +72,8 @@ Snow Editor already includes a range of tools for everyday development.
 - Project-wide search and replace across files with case and regular-expression options, a confirmation step, unsaved-file skipping and automatic reload of open clean tabs.
 - External-change watcher: clean open files reload automatically when changed on disk; dirty tabs show a `Disk changed` chip and warning instead of silently merging.
 - Automatic workspace and session restoration: the last folder, saved open documents and active document return on the next launch (`--no-restore` opts out).
+- Optional **Auto-save** toggle in Settings for dirty saved files, with tabs showing a `Disk changed` conflict skipped until resolved.
+- Untitled-buffer recovery: unsaved Untitled drafts are snapshotted to `drafts.json` in the config folder and restored as dirty tabs on the next launch (`--no-restore` disables recovery).
 - Git integration: branch, upstream and ahead/behind status in a sidebar Git panel; changed-file list with status badges; per-file Stage/Unstage, Stage all and a Commit dialog; modification markers on files in the tree and a branch/change-count footer. Clicking a changed file opens it.
 - Save all dirty documents (`Ctrl + Alt + S`) and revert a file from disk with a confirmation dialog.
 
@@ -198,7 +200,7 @@ The compiled executable will be available in `target/release/`.
 
 Snow Editor is an early-stage project and is actively being developed.
 
-The core editing experience, workspace management, search and replace, themes, developer tools, Git status/staging/commit, task runner, external-change watching and session restoration are already implemented.
+The core editing experience, workspace management, search and replace, themes, developer tools, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
 
 However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
 
@@ -233,6 +235,7 @@ Keep this checklist updated as work lands.
 - [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
 - [x] Project-wide replace with confirmation, unsaved-file skipping and clean-tab reload.
 - [x] External-change watcher: auto-reload clean open files and `Disk changed` conflict chip for dirty tabs.
+- [x] Auto-save option for dirty saved files and Untitled-buffer crash recovery (`drafts.json`).
 - [x] Session restore for the last workspace, saved open documents and active document.
 - [x] Save All and Revert File from Disk (with confirmation).
 - [x] Click-to-rebind keyboard shortcuts, conflict detection, `Reset all` and persisted `keybindings` settings.
@@ -250,7 +253,6 @@ Keep this checklist updated as work lands.
 - [ ] Replace preview with per-match selection and cross-file undo.
 - [ ] Workspace tree watcher for external file creation/deletion (open files are already watched).
 - [ ] Formatter and linter integrations.
-- [ ] Auto-save option and untitled-buffer recovery.
 - [ ] User themes/theme editor and per-workspace settings.
 - [ ] Unified task configuration (for example from `tasks.json`).
 - [ ] Keybinding profiles, import/export and a discoverable unbind action.
@@ -262,11 +264,12 @@ Keep this checklist updated as work lands.
 - Git integration supports status, per-file stage/unstage, Stage all and commit. It has no diff viewer, branch switching, hunk staging, push/pull or commit history yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
 - Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
 - External-change detection is a 900 ms poll of open saved files' modification time and size, not a full filesystem watcher. Same-size edits within one timestamp tick could be missed, and tree changes still need Refresh. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
+- Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
 - The task runner is one-way (no PTY or interactive stdin), supports one task at a time, and kills only the direct child on stop. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
 - Go to Symbol uses heuristic line scanning rather than a full parser.
 - Bracket matching handles literal bracket characters and does not skip brackets inside strings or comments.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
-- Session restore reopens saved documents only; unsaved Untitled buffers are not persisted.
+- Session restore reopens saved documents only; unsaved Untitled buffers are restored separately from recovery drafts (`drafts.json`), which are disabled by `--no-restore`.
 - Shortcut rebinding covers commands listed in the Keyboard Shortcuts sheet; custom overrides are saved in `settings.json`.
 - No extension system, LSP, debugger, terminal, multi-cursor, diff viewer, branch switching or push/pull yet.
 

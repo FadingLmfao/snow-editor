@@ -1684,6 +1684,7 @@ impl SnowApp {
             FontDelta(f32),
             TabWidth(usize),
             Spaces(bool),
+            AutoSave(bool),
             Shortcuts,
             OpenFolder,
         }
@@ -1693,6 +1694,7 @@ impl SnowApp {
         let font_size = self.settings.font_size;
         let tab_width = self.settings.tab_width;
         let insert_spaces = self.settings.insert_spaces;
+        let auto_save = self.settings.auto_save;
         let workspace_name = self
             .workspace
             .as_ref()
@@ -1953,6 +1955,56 @@ impl SnowApp {
                             action = Some(SettingsAction::Spaces(!insert_spaces));
                         }
                     }
+                    // Auto-save toggle row.
+                    {
+                        let (row_rect, _) =
+                            ui.allocate_exact_size(vec2(row_width, 36.0), Sense::hover());
+                        let painter = ui.painter();
+                        painter.text(
+                            pos2(row_rect.left() + 16.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            "Auto-save",
+                            sans(12.0),
+                            palette.text,
+                        );
+                        let switch_rect = Rect::from_center_size(
+                            pos2(row_rect.right() - pad - 18.0, row_rect.center().y),
+                            vec2(36.0, 20.0),
+                        );
+                        let response = ui
+                            .interact(
+                                switch_rect,
+                                Id::new("settings-auto-save"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(
+                                "Automatically save dirty files that already exist on disk after a short pause. Untitled drafts are recovered separately.",
+                            );
+                        let track = if auto_save {
+                            palette.accent
+                        } else {
+                            palette.active
+                        };
+                        painter.rect_filled(switch_rect, CornerRadius::same(10), track);
+                        let knob_x = if auto_save {
+                            switch_rect.right() - 10.0
+                        } else {
+                            switch_rect.left() + 10.0
+                        };
+                        painter.circle_filled(
+                            pos2(knob_x, switch_rect.center().y),
+                            7.0,
+                            if auto_save {
+                                palette.overlay
+                            } else {
+                                palette.text_muted
+                            },
+                        );
+                        if response.clicked() {
+                            action = Some(SettingsAction::AutoSave(!auto_save));
+                        }
+                    }
                     spacer(ui, 12.0);
                     {
                         let (row_rect, _) =
@@ -2040,7 +2092,7 @@ impl SnowApp {
                         painter.text(
                             pos2(row_rect.left() + 16.0, row_rect.top() + 20.0),
                             Align2::LEFT_TOP,
-                            "Changes are saved automatically.",
+                            "Preferences are saved automatically.",
                             sans(10.0),
                             palette.text_faint,
                         );
@@ -2057,6 +2109,7 @@ impl SnowApp {
             Some(SettingsAction::FontDelta(delta)) => self.adjust_font_size(delta),
             Some(SettingsAction::TabWidth(width)) => self.set_tab_width(width),
             Some(SettingsAction::Spaces(spaces)) => self.set_insert_spaces(spaces),
+            Some(SettingsAction::AutoSave(enabled)) => self.set_auto_save(enabled),
             Some(SettingsAction::Shortcuts) => {
                 self.shortcut_editor = Default::default();
                 self.dialog = Some(Dialog::Shortcuts);

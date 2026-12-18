@@ -172,6 +172,16 @@ impl Document {
         }
     }
 
+    /// Build an unsaved, dirty untitled document from a recovery draft. The
+    /// buffer behaves like a new untitled tab: it has no path, no undo
+    /// history, and closing it prompts to save.
+    pub fn from_recovered_text(text: &str) -> Self {
+        let mut document = Self::from_text(text);
+        document.dirty = true;
+        document.version = 1;
+        document
+    }
+
     /// Load a UTF-8 text file from disk. Binary and non-UTF-8 files are refused
     /// with an explanatory error rather than silently mangled.
     pub fn from_path(path: &Path) -> Result<Self, DocumentError> {

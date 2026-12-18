@@ -26,6 +26,8 @@ pub struct Settings {
     pub font_size: f32,
     pub tab_width: usize,
     pub insert_spaces: bool,
+    /// Periodically save dirty documents that already have a path on disk.
+    pub auto_save: bool,
     pub recent_folders: Vec<PathBuf>,
     /// Open documents remembered for session restore on the next launch.
     pub session_files: Vec<PathBuf>,
@@ -42,6 +44,7 @@ impl Default for Settings {
             font_size: DEFAULT_FONT_SIZE,
             tab_width: 4,
             insert_spaces: true,
+            auto_save: false,
             recent_folders: Vec::new(),
             session_files: Vec::new(),
             active_file: None,
@@ -239,6 +242,7 @@ mod tests {
         assert_eq!(settings.font_size, DEFAULT_FONT_SIZE);
         assert_eq!(settings.tab_width, 4);
         assert_eq!(settings.theme, ThemeKind::GlacierNight);
+        assert!(!settings.auto_save);
     }
 
     #[test]

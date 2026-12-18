@@ -361,6 +361,26 @@ impl SnowApp {
                 }
                 continue;
             }
+            if token == "autosave" {
+                self.settings.auto_save = true;
+                self.auto_save_last = Instant::now() - Duration::from_secs(5);
+                continue;
+            }
+            if let Some(text) = token.strip_prefix("type:") {
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.doc.insert_text(text);
+                    tab.reveal_cursor = true;
+                }
+                continue;
+            }
+            if let Some(text) = token.strip_prefix("untitled:") {
+                self.new_untitled();
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.doc.insert_text(text);
+                    tab.reveal_cursor = true;
+                }
+                continue;
+            }
         }
     }
 }
