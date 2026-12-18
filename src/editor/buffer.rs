@@ -7,8 +7,14 @@
 //! rebuilds the line index in one linear pass. For editor-sized files this is
 //! well under a millisecond; the expensive part of editing (layout) only runs
 //! for visible lines.
+//!
+//! Document-level position/byte conversions live in [`super::position`]; this
+//! module keeps the cached line index and delegates the line-local arithmetic
+//! to it, so the conversion rules have a single owner. The whole-document
+//! rules for other coordinate spaces (UTF-16, display columns) live there too.
 
 use super::Position;
+use super::position::{byte_to_column, column_to_byte};
 
 /// Line terminators are normalized to LF by the owning document before
 /// construction, which keeps the line index a simple newline scan.
@@ -76,12 +82,7 @@ impl TextBuffer {
         } else {
             self.text.len()
         };
-        let content = &self.text[start..end];
-        let byte_in_line = content
-            .char_indices()
-            .nth(position.column)
-            .map_or(content.len(), |(byte, _)| byte);
-        start + byte_in_line
+        start + column_to_byte(&self.text[start..end], position.column)
     }
 
     pub fn byte_to_position(&self, byte: usize) -> Position {
@@ -100,8 +101,10 @@ impl TextBuffer {
             self.text.len()
         };
         let clamped = byte.clamp(start, content_end);
-        let column = self.text[start..clamped].chars().count();
-        Position { line, column }
+        Position {
+            line,
+            column: byte_to_column(&self.text[start..content_end], clamped - start),
+        }
     }
 
     /// Position just after the last character of the buffer.

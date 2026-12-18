@@ -14,7 +14,7 @@
 //! `windows-sys` only exports `SHBrowseForFolderW`, `SHGetPathFromIDListW` and
 //! `BROWSEINFOW` when the `Win32_UI_Shell_Common` feature is enabled, which this
 //! crate does not turn on. The two entry points and the `BROWSEINFOW` layout are
-//! therefore declared locally (see [`windows::BrowseInfoW`]); they come from the same
+//! therefore declared locally (see `windows::BrowseInfoW`); they come from the same
 //! `shell32.dll` that `windows-sys` already links. The shell-allocated PIDL is freed
 //! with `CoTaskMemFree` from `Win32::System::Com`.
 

@@ -238,21 +238,30 @@ The `src/` folder is organised by domain rather than as flat files:
 src/
   main.rs         Native window setup and CLI argument parsing
   lib.rs          Library root and public module declarations
-  app/            Egui UI shell: chrome, explorer, editor view, palette, dialogs,
-                  panels, commands, widgets and fixtures
-  editor/         Text buffer, document model, undo/redo and in-file search
+  app/            Egui shell split by responsibility: state, tabs, session,
+                  settings, workspace_sync, dispatch, commands/ (catalogue and
+                  shortcuts), dialogs/, palette/, explorer/, editor_view/,
+                  chrome/, output, git_view, diff_view, widgets, fixture
+  editor/         Document model, buffer, positions/conversions, selection,
+                  line endings, undo/redo and in-file search
   git/            Git status/stage/commit backend and unified diff parser
-  tasks/          Task runner/console shell execution and tasks.json loader
-  workspace/      Workspace scanning, project search/replace, file operations
-                  and file/tree watchers
+  tasks/          tasks.json config/resolution, runner, process-tree lifecycle
+                  and output streaming
+  workspace/      Indexing/fuzzy match, project search, atomic replace,
+                  filesystem operations and external-change watchers
   config/         Settings persistence, recent files/session and draft recovery
-  syntax/         Syntax highlighter and Go-to-Symbol extraction
+  syntax/         Language definitions, lexer/highlighter and symbol extraction
   ui/             Theme palette, SVG icon engine, app icon, native dialogs
 assets/icons/     Editable SVG icon set (43 files)
-docs/screenshots/ README screenshots
+docs/             Architecture standards (ARCHITECTURE.md) and screenshots
 examples/         Micro-benchmark example
 samples/atlas/    Demo Rust workspace including tasks.json
+AGENTS.md         Contribution rules for humans and AI-assisted changes
 ```
+
+Module ownership, size guidelines and contribution standards are documented in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); read it (and
+[`AGENTS.md`](AGENTS.md)) before adding a new subsystem or growing a module.
 
 ---
 
@@ -325,10 +334,10 @@ Keep this checklist updated as work lands.
 ### Known Limitations
 
 - Git integration supports status, per-file stage/unstage, Stage all, commit and a unified diff viewer. The diff shows unstaged changes first and falls back to staged changes; untracked text files are rendered as synthetic new-file diffs, binary untracked files show a binary header, and output is capped at 12,000 parsed lines. It has no branch switching, hunk staging, push/pull, commit history or side-by-side diff yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
-- Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
+- Project-wide replace has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs. Each changed file is rewritten atomically: the new contents are staged in a temporary file in the same directory, flushed and synced, then swapped in, so a failed or interrupted write leaves the original intact and is reported per file. Replacement therefore needs a writable target directory; on Windows a target held open without delete sharing fails safely, per-file ACLs/attributes are not carried over (the replacement inherits the directory's), and hard links to the old file keep the old contents. Read-only files and symlink targets are refused.
 - External-change detection uses polling rather than a native filesystem watcher: open saved files are compared every 900 ms (modification time and size) and indexed directories every 1.2 s. Directory changes trigger a full workspace rescan, which can be costly in very large repositories, and same-size file edits within one timestamp tick could be missed. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
-- The task runner and console are one-way (no PTY or interactive stdin), support one task at a time, and kill only the direct child on stop. Console commands run through `cmd /C` on Windows and `sh -c` elsewhere, so interactive programs will not work; the last 50 commands are kept in history. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
+- The task runner and console are one-way (no PTY or interactive stdin), support one task at a time, and terminate the task's whole process tree — descendants included — when it is stopped or dropped, or when a foreground task exits and leaves descendants behind. Reader threads are shut down once the tree ends, so all output lines are delivered before `Finished` and the event stream then closes. Console commands run through `cmd /C` on Windows and `sh -c` elsewhere, so interactive programs will not work; the last 50 commands are kept in history. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
 - Workspace tasks are loaded from `tasks.json` (or `.snow/tasks.json`) on workspace open/refresh, not live-reloaded on every edit to the file; invalid or oversized configs are reported in the task picker. A task's `cwd` must resolve inside the workspace, and configured tasks run through the same one-way pipeline (no PTY/stdin).
 - Go to Symbol uses heuristic line scanning rather than a full parser.
 - Bracket matching handles literal bracket characters and does not skip brackets inside strings or comments.
@@ -347,12 +356,15 @@ Whether it's fixing bugs, suggesting improvements, improving documentation or co
 
 Feel free to open an issue or submit a pull request.
 
-Before opening a pull request, please run:
+Before starting work, read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
+[`AGENTS.md`](AGENTS.md) so new code lands in the owning module and follows the
+size, boundary and safety conventions. Before opening a pull request, please run:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo build --release
 ```
 
 ---

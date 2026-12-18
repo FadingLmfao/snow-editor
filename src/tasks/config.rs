@@ -1,4 +1,11 @@
-//! Workspace task configuration loaded from `tasks.json`.
+//! Task specifications and workspace task configuration.
+//!
+//! This module owns the [`TaskKind`] / [`TaskSpec`] types and the pure
+//! resolution of built-in tasks (Cargo, current file, shell commands) and
+//! configured tasks (`tasks.json`) into a concrete program, arguments and
+//! working directory. Spawning and process-tree cleanup live in
+//! `super::runner` / `super::process`; this module only reads files and builds
+//! specifications.
 //!
 //! SnowEditor looks for `tasks.json` (or `.snow/tasks.json`) at the workspace
 //! root. The format is a small superset of the common VS Code task shape:
@@ -20,8 +27,211 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::tasks::{self, TaskKind, TaskSpec};
 use crate::workspace;
+
+/// The kinds of task SnowEditor can resolve and run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    CargoCheck,
+    CargoTest,
+    CargoRun,
+    CurrentFile,
+    Console,
+    Configured,
+}
+
+impl TaskKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CargoCheck => "Cargo Check",
+            Self::CargoTest => "Cargo Test",
+            Self::CargoRun => "Cargo Run",
+            Self::CurrentFile => "Run Current File",
+            Self::Console => "Console",
+            Self::Configured => "Configured Task",
+        }
+    }
+}
+
+/// A resolved task: the concrete program, arguments and working directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSpec {
+    pub kind: TaskKind,
+    /// Short human label, e.g. `cargo check` or `Run src/main.py`.
+    pub label: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+impl TaskSpec {
+    /// Human-readable command shown above the output (`$ cargo check`).
+    pub fn command_line(&self) -> String {
+        if self.kind == TaskKind::Console {
+            return self
+                .args
+                .last()
+                .cloned()
+                .unwrap_or_else(|| self.program.clone());
+        }
+        let mut command = self.program.clone();
+        for argument in &self.args {
+            command.push(' ');
+            if argument.contains(' ') {
+                command.push('"');
+                command.push_str(argument);
+                command.push('"');
+            } else {
+                command.push_str(argument);
+            }
+        }
+        command
+    }
+}
+
+/// Find the nearest directory containing a `Cargo.toml`, starting from the
+/// active file's directory and walking up to the workspace root, then falling
+/// back to the workspace root itself.
+pub fn find_cargo_dir(
+    workspace_root: Option<&Path>,
+    active_file: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(file) = active_file {
+        let mut current = file.parent();
+        while let Some(directory) = current {
+            if directory.join("Cargo.toml").is_file() {
+                return Some(directory.to_path_buf());
+            }
+            if workspace_root.is_some_and(|root| directory == root) {
+                break;
+            }
+            current = directory.parent();
+        }
+    }
+    workspace_root
+        .filter(|root| root.join("Cargo.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Resolve a built-in task to a concrete program, arguments and working
+/// directory. Configured tasks come from [`resolve`] instead.
+pub fn resolve_task(
+    kind: TaskKind,
+    workspace_root: Option<&Path>,
+    active_file: Option<&Path>,
+) -> Result<TaskSpec, String> {
+    match kind {
+        TaskKind::CargoCheck | TaskKind::CargoTest | TaskKind::CargoRun => {
+            let cargo_dir = find_cargo_dir(workspace_root, active_file).ok_or_else(|| {
+                "No Cargo.toml found in the workspace or above the active file.".to_owned()
+            })?;
+            let (arg, label) = match kind {
+                TaskKind::CargoCheck => ("check", "cargo check"),
+                TaskKind::CargoTest => ("test", "cargo test"),
+                TaskKind::CargoRun => ("run", "cargo run"),
+                TaskKind::CurrentFile | TaskKind::Console | TaskKind::Configured => unreachable!(),
+            };
+            Ok(TaskSpec {
+                kind,
+                label: label.to_owned(),
+                program: "cargo".to_owned(),
+                args: vec![arg.to_owned()],
+                cwd: cargo_dir,
+            })
+        }
+        TaskKind::CurrentFile => {
+            let file = active_file.ok_or_else(|| "Open a file to run it.".to_owned())?;
+            if !file.is_file() {
+                return Err(format!(
+                    "`{}` is not a file on disk yet. Save it before running.",
+                    file.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| file.display().to_string())
+                ));
+            }
+            let extension = file
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase())
+                .unwrap_or_default();
+            let (program, runtime) = match extension.as_str() {
+                "py" => ("python", "Python"),
+                "js" | "mjs" | "cjs" => ("node", "Node"),
+                "sh" | "bash" => ("bash", "Bash"),
+                "rb" => ("ruby", "Ruby"),
+                _ => {
+                    let shown = if extension.is_empty() {
+                        "this file".to_owned()
+                    } else {
+                        format!(".{extension}")
+                    };
+                    return Err(format!(
+                        "No runner is configured for {shown}. Supported: .py, .js, .sh, .rb — or use Cargo Check / Test / Run for Rust projects."
+                    ));
+                }
+            };
+            let file_name = file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| file.display().to_string());
+            let cwd = workspace_root
+                .filter(|root| file.starts_with(root))
+                .map(Path::to_path_buf)
+                .or_else(|| file.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| PathBuf::from("."));
+            Ok(TaskSpec {
+                kind,
+                label: format!("Run {file_name} ({runtime})"),
+                program: program.to_owned(),
+                args: vec![file.to_string_lossy().into_owned()],
+                cwd,
+            })
+        }
+        TaskKind::Console => Err("Console commands are built by shell_spec.".to_owned()),
+        TaskKind::Configured => Err("Configured tasks are built from tasks.json.".to_owned()),
+    }
+}
+
+/// Build a task that runs a free-form shell command in `cwd`.
+///
+/// On Windows the command goes through `cmd /C`; elsewhere through `sh -c`.
+pub fn shell_spec(command: &str, cwd: PathBuf) -> Result<TaskSpec, String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("Enter a command to run.".to_owned());
+    }
+    #[cfg(windows)]
+    let (program, args) = ("cmd".to_owned(), vec!["/C".to_owned(), command.to_owned()]);
+    #[cfg(not(windows))]
+    let (program, args) = ("sh".to_owned(), vec!["-c".to_owned(), command.to_owned()]);
+    let label = command
+        .lines()
+        .next()
+        .unwrap_or(command)
+        .chars()
+        .take(120)
+        .collect::<String>();
+    Ok(TaskSpec {
+        kind: TaskKind::Console,
+        label,
+        program,
+        args,
+        cwd,
+    })
+}
+
+/// The default task for the play button: `cargo check` in a Cargo project,
+/// otherwise run the active file.
+pub fn default_task(
+    workspace_root: Option<&Path>,
+    active_file: Option<&Path>,
+) -> Result<TaskSpec, String> {
+    if find_cargo_dir(workspace_root, active_file).is_some() {
+        resolve_task(TaskKind::CargoCheck, workspace_root, active_file)
+    } else {
+        resolve_task(TaskKind::CurrentFile, workspace_root, active_file)
+    }
+}
 
 pub const MAX_TASKS: usize = 64;
 const MAX_CONFIG_BYTES: u64 = 256 * 1024;
@@ -219,7 +429,7 @@ pub fn resolve(definition: &TaskDefinition, workspace_root: &Path) -> Result<Tas
         None => root,
     };
     if definition.args.is_empty() {
-        let mut spec = tasks::shell_spec(&definition.command, cwd)?;
+        let mut spec = shell_spec(&definition.command, cwd)?;
         spec.label = definition.label.clone();
         Ok(spec)
     } else {
@@ -372,5 +582,85 @@ mod tests {
         };
         assert_eq!(resolve(&ok, &dir).unwrap().cwd, root);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cargo_tasks_resolve_from_workspace_or_nested_manifest() {
+        let root = scratch_dir();
+        fs::write(root.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+        let nested = root.join("crates/member/src");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(
+            root.join("crates/member/Cargo.toml"),
+            "[package]\nname=\"m\"\n",
+        )
+        .unwrap();
+        let nested_file = nested.join("lib.rs");
+        fs::write(&nested_file, "").unwrap();
+
+        let top = resolve_task(TaskKind::CargoCheck, Some(&root), None).unwrap();
+        assert_eq!(top.program, "cargo");
+        assert_eq!(top.args, vec!["check"]);
+        assert_eq!(top.cwd, root);
+
+        let nested_spec =
+            resolve_task(TaskKind::CargoTest, Some(&root), Some(&nested_file)).unwrap();
+        assert_eq!(nested_spec.args, vec!["test"]);
+        assert_eq!(nested_spec.cwd, root.join("crates/member"));
+
+        let run = resolve_task(TaskKind::CargoRun, None, Some(&nested_file)).unwrap();
+        assert_eq!(run.args, vec!["run"]);
+        assert_eq!(run.cwd, root.join("crates/member"));
+
+        let no_manifest = scratch_dir();
+        let err = resolve_task(TaskKind::CargoCheck, Some(&no_manifest), None).unwrap_err();
+        assert!(err.contains("No Cargo.toml"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&no_manifest);
+    }
+
+    #[test]
+    fn current_file_runs_supported_scripts_from_the_workspace() {
+        let root = scratch_dir();
+        let src = root.join("scripts");
+        fs::create_dir_all(&src).unwrap();
+        let script = src.join("hello.py");
+        fs::write(&script, "print('hi')\n").unwrap();
+
+        let py = resolve_task(TaskKind::CurrentFile, Some(&root), Some(&script)).unwrap();
+        assert_eq!(py.program, "python");
+        assert_eq!(py.args, vec![script.to_string_lossy().into_owned()]);
+        assert_eq!(py.cwd, root);
+        assert_eq!(py.label, "Run hello.py (Python)");
+
+        let js = src.join("app.mjs");
+        fs::write(&js, "").unwrap();
+        let node = resolve_task(TaskKind::CurrentFile, None, Some(&js)).unwrap();
+        assert_eq!(node.program, "node");
+        assert_eq!(node.cwd, src);
+
+        let unknown = src.join("notes.md");
+        fs::write(&unknown, "").unwrap();
+        let err = resolve_task(TaskKind::CurrentFile, Some(&root), Some(&unknown)).unwrap_err();
+        assert!(err.contains("No runner is configured for .md"));
+
+        let err = resolve_task(TaskKind::CurrentFile, Some(&root), None).unwrap_err();
+        assert!(err.contains("Open a file"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn default_task_prefers_cargo_then_falls_back_to_current_file() {
+        let root = scratch_dir();
+        let script = root.join("tool.js");
+        fs::write(&script, "").unwrap();
+        let fallback = default_task(Some(&root), Some(&script)).unwrap();
+        assert_eq!(fallback.kind, TaskKind::CurrentFile);
+
+        fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=[]\n").unwrap();
+        let cargo = default_task(Some(&root), Some(&script)).unwrap();
+        assert_eq!(cargo.kind, TaskKind::CargoCheck);
+        assert_eq!(cargo.program, "cargo");
+        let _ = fs::remove_dir_all(&root);
     }
 }
