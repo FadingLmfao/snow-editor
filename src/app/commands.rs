@@ -46,6 +46,7 @@ pub enum CommandId {
     ClearOutput,
     ShowGit,
     RefreshGit,
+    ShowDiff,
 }
 
 impl CommandId {
@@ -92,6 +93,7 @@ impl CommandId {
             Self::ClearOutput => "clear_output",
             Self::ShowGit => "show_git",
             Self::RefreshGit => "refresh_git",
+            Self::ShowDiff => "show_diff",
         }
     }
 }
@@ -555,6 +557,13 @@ pub const COMMANDS: &[CommandDef] = &[
         shortcut: "",
         keywords: "reload git status branch changes source control",
     },
+    CommandDef {
+        id: CommandId::ShowDiff,
+        label: "Git: Show Diff for Active File",
+        category: "Git",
+        shortcut: "",
+        keywords: "diff changes compare patch git file",
+    },
 ];
 
 /// Ordered keyboard bindings. More specific chords come first because
@@ -672,6 +681,7 @@ mod tests {
             CommandId::ClearOutput,
             CommandId::ShowGit,
             CommandId::RefreshGit,
+            CommandId::ShowDiff,
         ];
         let catalogue: HashSet<CommandId> =
             COMMANDS.iter().map(|definition| definition.id).collect();

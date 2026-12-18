@@ -60,10 +60,11 @@ pub enum Icon {
     Terminal,
     Regex,
     Keyboard,
+    Diff,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 42] = [
+    pub const ALL: [Icon; 43] = [
         Icon::Snowflake,
         Icon::Files,
         Icon::Search,
@@ -106,6 +107,7 @@ impl Icon {
         Icon::Terminal,
         Icon::Regex,
         Icon::Keyboard,
+        Icon::Diff,
     ];
 
     pub fn name(self) -> &'static str {
@@ -152,6 +154,7 @@ impl Icon {
             Self::Terminal => "terminal",
             Self::Regex => "regex",
             Self::Keyboard => "keyboard",
+            Self::Diff => "diff",
         }
     }
 
@@ -199,6 +202,7 @@ impl Icon {
             Self::Terminal => include_str!("../assets/icons/terminal.svg"),
             Self::Regex => include_str!("../assets/icons/regex.svg"),
             Self::Keyboard => include_str!("../assets/icons/keyboard.svg"),
+            Self::Diff => include_str!("../assets/icons/diff.svg"),
         }
     }
 
@@ -909,7 +913,7 @@ mod tests {
 
     #[test]
     fn icon_table_matches_enum_indices() {
-        assert_eq!(Icon::ALL.len(), 42);
+        assert_eq!(Icon::ALL.len(), 43);
         for (index, icon) in Icon::ALL.iter().enumerate() {
             assert_eq!(*icon as usize, index, "{} is out of order", icon.name());
         }

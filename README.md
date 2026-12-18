@@ -52,6 +52,10 @@ Snow Editor features a minimal, floating-window design with two carefully design
 |---|---|
 | ![Porcelain](docs/screenshots/porcelain.png) | ![Empty](docs/screenshots/empty.png) |
 
+| Git Diff |
+|---|
+| ![Git diff](docs/screenshots/git-diff.png) |
+
 ---
 
 ## Features
@@ -78,7 +82,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Automatic workspace and session restoration: the last folder, saved open documents and active document return on the next launch (`--no-restore` opts out).
 - Optional **Auto-save** toggle in Settings for dirty saved files, with tabs showing a `Disk changed` conflict skipped until resolved.
 - Untitled-buffer recovery: unsaved Untitled drafts are snapshotted to `drafts.json` in the config folder and restored as dirty tabs on the next launch (`--no-restore` disables recovery).
-- Git integration: branch, upstream and ahead/behind status in a sidebar Git panel; changed-file list with status badges; per-file Stage/Unstage, Stage all and a Commit dialog; modification markers on files in the tree and a branch/change-count footer. Clicking a changed file opens it.
+- Git integration: branch, upstream and ahead/behind status in a sidebar Git panel; changed-file list with status badges; per-file Stage/Unstage, Stage all and a Commit dialog; unified diff overlay with line numbers and +/- colouring (open from the diff button on a changed file or **Git: Show Diff for Active File**); modification markers on files in the tree and a branch/change-count footer. Clicking a changed file opens it.
 - Save all dirty documents (`Ctrl + Alt + S`) and revert a file from disk with a confirmation dialog.
 
 **Developer Tools**
@@ -94,7 +98,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Nocturne dark theme.
 - Porcelain light theme.
 - Adjustable editor font size and configurable indentation.
-- Custom SVG icon system with 42 editable assets in `assets/icons/`, parsed and painted in-engine (including search, case-sensitive, regex, replace and keyboard glyphs).
+- Custom SVG icon system with 43 editable assets in `assets/icons/`, parsed and painted in-engine (including search, case-sensitive, regex, replace, keyboard and diff glyphs).
 
 ---
 
@@ -113,6 +117,7 @@ Snow Editor already includes a range of tools for everyday development.
 | Open console | `` Ctrl + ` `` |
 | Toggle output drawer | `Ctrl + Shift + U` |
 | Run workspace task | Command palette → `Run Workspace Task…` |
+| Show diff for active file | Command palette → `Git: Show Diff for Active File` |
 | Show files / Git | `Ctrl + Shift + E` / `Ctrl + Shift + G` |
 | Toggle sidebar / theme | `Ctrl + B` / `Ctrl + Alt + T` |
 
@@ -229,7 +234,7 @@ The compiled executable will be available in `target/release/`.
 
 Snow Editor is an early-stage project and is actively being developed.
 
-The core editing experience, workspace management, search and replace, themes, developer tools, command console, workspace task configuration, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
+The core editing experience, workspace management, search and replace, themes, developer tools, command console, workspace task configuration, Git status/staging/commit/diff viewer, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
 
 However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
 
@@ -256,7 +261,7 @@ Keep this checklist updated as work lands.
 - [x] File explorer, quick open, project-wide regex search/replace and file operations.
 - [x] Nocturne and Porcelain themes plus adjustable font size and indentation.
 - [x] Find and replace, undo/redo grouping, auto-indent and bracket closing.
-- [x] SVG icon system: 42 editable assets in `assets/icons/`.
+- [x] SVG icon system: 43 editable assets in `assets/icons/`.
 - [x] Toggle line comments, move/duplicate lines and matching-bracket highlighting.
 - [x] Go to Symbol (`Ctrl + T` / `@`).
 - [x] Task runner with streaming output drawer for Cargo and scripts.
@@ -265,6 +270,7 @@ Keep this checklist updated as work lands.
 - [x] Horizontal editor tab strip; open documents moved out of the sidebar.
 - [x] Command palette and command icons for all new actions.
 - [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
+- [x] Git diff viewer: unified diff overlay with old/new line numbers, +/- colouring and added/removed counts for changed and untracked files.
 - [x] Project-wide replace with confirmation, unsaved-file skipping and clean-tab reload.
 - [x] External-change watcher: auto-reload clean open files and `Disk changed` conflict chip for dirty tabs.
 - [x] Workspace tree watcher: directory metadata polling auto-refreshes the file tree when files/folders are created, deleted or renamed externally.
@@ -281,7 +287,7 @@ Keep this checklist updated as work lands.
 - [ ] Debugger integration (DAP) and breakpoints.
 - [ ] Multi-cursor editing and column selection.
 - [ ] Code folding and word wrap.
-- [ ] Git diff viewer, branch switching, hunk staging, commit history and push/pull.
+- [ ] Git branch switching, hunk staging, commit history and push/pull.
 - [ ] Inline conflict resolution/merge view for external changes.
 - [ ] Replace preview with per-match selection and cross-file undo.
 - [ ] Formatter and linter integrations.
@@ -292,7 +298,7 @@ Keep this checklist updated as work lands.
 
 ### Known Limitations
 
-- Git integration supports status, per-file stage/unstage, Stage all and commit. It has no diff viewer, branch switching, hunk staging, push/pull or commit history yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
+- Git integration supports status, per-file stage/unstage, Stage all, commit and a unified diff viewer. The diff shows unstaged changes first and falls back to staged changes; untracked text files are rendered as synthetic new-file diffs, binary untracked files show a binary header, and output is capped at 12,000 parsed lines. It has no branch switching, hunk staging, push/pull, commit history or side-by-side diff yet. It requires the `git` executable on `PATH`; a missing Git or non-repository folder is shown as a friendly panel message. Commits include everything staged in the repository (even when the open workspace is a subfolder), run hooks normally and need a configured Git identity.
 - Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
 - External-change detection uses polling rather than a native filesystem watcher: open saved files are compared every 900 ms (modification time and size) and indexed directories every 1.2 s. Directory changes trigger a full workspace rescan, which can be costly in very large repositories, and same-size file edits within one timestamp tick could be missed. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
@@ -303,7 +309,7 @@ Keep this checklist updated as work lands.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
 - Session restore reopens saved documents only; unsaved Untitled buffers are restored separately from recovery drafts (`drafts.json`), which are disabled by `--no-restore`.
 - Shortcut rebinding covers commands listed in the Keyboard Shortcuts sheet; custom overrides are saved in `settings.json`.
-- No extension system, LSP, debugger, terminal, multi-cursor, diff viewer, branch switching or push/pull yet.
+- No extension system, LSP, debugger, terminal, multi-cursor, branch switching or push/pull yet.
 
 ---
 

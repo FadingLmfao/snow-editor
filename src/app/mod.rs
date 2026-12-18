@@ -9,6 +9,7 @@
 
 mod chrome;
 mod commands;
+mod diff_view;
 mod editor_view;
 mod explorer;
 #[cfg(debug_assertions)]
@@ -37,6 +38,7 @@ use crate::watch::{self, FileStamp, WatchAction};
 use crate::workspace::{self, WorkspaceError, WorkspaceIndex};
 
 use commands::CommandId;
+use diff_view::DiffView;
 use editor_view::{FindState, HighlightCache};
 use explorer::{ContextMenuState, ProjectSearchState};
 use git_view::GitState;
@@ -240,6 +242,7 @@ pub struct SnowApp {
     next_untitled: u32,
     palette_overlay: Option<PaletteState>,
     dialog: Option<Dialog>,
+    diff_view: Option<DiffView>,
     search: ProjectSearchState,
     git: GitState,
     task: TaskPanel,
@@ -292,6 +295,7 @@ impl SnowApp {
             next_untitled: 1,
             palette_overlay: None,
             dialog: None,
+            diff_view: None,
             search: ProjectSearchState::default(),
             git: GitState::default(),
             task: TaskPanel::default(),
@@ -1565,7 +1569,11 @@ impl SnowApp {
     // ---------------------------------------------------------------------
 
     pub(super) fn handle_shortcuts(&mut self, ctx: &Context) {
-        if self.dialog.is_some() || self.palette_overlay.is_some() || self.context_menu.is_some() {
+        if self.dialog.is_some()
+            || self.palette_overlay.is_some()
+            || self.context_menu.is_some()
+            || self.diff_view.is_some()
+        {
             return;
         }
         let bindings = commands::effective_shortcut_bindings(&self.settings.keybindings);
@@ -1699,6 +1707,7 @@ impl SnowApp {
                     self.push_status("Open a folder to refresh Git status", StatusKind::Info);
                 }
             }
+            CommandId::ShowDiff => self.show_active_file_diff(),
         }
     }
 
@@ -2111,6 +2120,7 @@ impl eframe::App for SnowApp {
         self.show_find_overlay(ctx);
         self.show_palette_overlay(ctx);
         self.show_dialog(ctx);
+        self.show_diff_overlay(ctx);
         self.show_toasts(ctx);
 
         let title = self.compute_title();

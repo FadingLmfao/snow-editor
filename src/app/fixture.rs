@@ -369,6 +369,14 @@ impl SnowApp {
                 self.request_git_commit_dialog();
                 continue;
             }
+            if token == "gitdiff" {
+                let root = self.workspace_root().map(Path::to_path_buf);
+                self.git.fixture_demo(root.as_deref());
+                self.active_activity = Activity::Git;
+                self.sidebar_visible = true;
+                self.fixture_diff_demo();
+                continue;
+            }
             if token == "revert" {
                 self.request_revert_active_file();
                 continue;

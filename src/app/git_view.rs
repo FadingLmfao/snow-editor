@@ -292,6 +292,7 @@ impl SnowApp {
         let ctx = ui.ctx().clone();
         let mut refresh_clicked = false;
         let mut clicked_path: Option<PathBuf> = None;
+        let mut diff_request: Option<(PathBuf, String, String)> = None;
         enum PanelAction {
             Stage(Vec<String>),
             Unstage(Vec<String>),
@@ -408,6 +409,7 @@ impl SnowApp {
 
             // Stage-all and commit actions.
             let entries = &status.entries;
+            let repo_root = status.repo_root.clone();
             let staged_count = entries.iter().filter(|entry| entry.staged).count();
             let unstaged_paths: Vec<String> = entries
                 .iter()
@@ -551,7 +553,25 @@ impl SnowApp {
                                     } else {
                                         "Stage this file"
                                     });
-                                let row_hovered = response.hovered() && !action_response.hovered();
+                                let diff_rect = Rect::from_min_size(
+                                    pos2(
+                                        row_rect.right() - 12.0 - 52.0 - 4.0 - 24.0,
+                                        row_rect.center().y - 10.0,
+                                    ),
+                                    vec2(24.0, 20.0),
+                                );
+                                let diff_response = widgets::icon_button(
+                                    ui,
+                                    ("git-row-diff", entry.relative.as_str()),
+                                    diff_rect,
+                                    Icon::Diff,
+                                    false,
+                                    Some("View diff"),
+                                    palette,
+                                );
+                                let row_hovered = response.hovered()
+                                    && !action_response.hovered()
+                                    && !diff_response.hovered();
                                 let painter = ui.painter().with_clip_rect(row_rect);
                                 let pill = row_rect.shrink2(vec2(8.0, 1.0));
                                 if row_hovered {
@@ -580,7 +600,7 @@ impl SnowApp {
                                     badge_galley,
                                     Color32::PLACEHOLDER,
                                 );
-                                let max_width = (row_rect.right() - 38.0 - 68.0).max(30.0);
+                                let max_width = (row_rect.right() - 38.0 - 96.0).max(30.0);
                                 let name_galley = widgets::truncated_galley(
                                     &ctx,
                                     &entry.display,
@@ -632,10 +652,19 @@ impl SnowApp {
                                     action_galley,
                                     Color32::PLACEHOLDER,
                                 );
-                                if action_response.clicked() {
+                                if diff_response.clicked() {
+                                    diff_request = Some((
+                                        repo_root.clone(),
+                                        entry.relative.clone(),
+                                        entry.display.clone(),
+                                    ));
+                                } else if action_response.clicked() {
                                     row_action = Some((entry.staged, vec![entry.relative.clone()]));
                                 }
-                                if response.clicked() && !action_response.hovered() {
+                                if response.clicked()
+                                    && !action_response.hovered()
+                                    && !diff_response.hovered()
+                                {
                                     clicked_in_list = Some(entry.path.clone());
                                 }
                             }
@@ -732,6 +761,16 @@ impl SnowApp {
                     self.start_git_action(GitAction::Unstage { repo_root, paths })
                 }
                 PanelAction::OpenCommit => self.request_git_commit_dialog(),
+            }
+            self.suppress_editor_input = true;
+        }
+        if let Some((repo_root, relative, display)) = diff_request {
+            match crate::git::diff_for_path(&repo_root, &relative) {
+                Ok(text) if !text.trim().is_empty() => {
+                    self.open_diff(format!("Git diff · {display}"), &text);
+                }
+                Ok(_) => self.push_status("No Git changes to show for this file", StatusKind::Info),
+                Err(error) => self.push_toast(ToastKind::Error, error),
             }
             self.suppress_editor_input = true;
         }

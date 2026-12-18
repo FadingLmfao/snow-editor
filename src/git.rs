@@ -5,6 +5,7 @@
 //! and a real `git init` integration test is skipped automatically when Git is
 //! not installed.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -211,6 +212,77 @@ pub fn commit(repo_root: &Path, message: &str) -> Result<String, String> {
     let args = vec!["commit".to_owned(), "-m".to_owned(), message.to_owned()];
     let output = run_git_owned(&args, repo_root, "Commit failed")?;
     Ok(output.trim().to_owned())
+}
+
+/// Read a unified diff for a repository-relative path.
+///
+/// Unstaged changes are shown first, falling back to staged changes. An
+/// untracked text file is rendered as a synthetic new-file diff; an empty file
+/// or a file with no changes returns an empty string.
+pub fn diff_for_path(repo_root: &Path, relative: &str) -> Result<String, String> {
+    let worktree_args = vec![
+        "diff".to_owned(),
+        "--no-color".to_owned(),
+        "--unified=3".to_owned(),
+        "--".to_owned(),
+        relative.to_owned(),
+    ];
+    let output = run_git_owned(&worktree_args, repo_root, "Could not get diff")?;
+    if !output.trim().is_empty() {
+        return Ok(output);
+    }
+    let cached_args = vec![
+        "diff".to_owned(),
+        "--cached".to_owned(),
+        "--no-color".to_owned(),
+        "--unified=3".to_owned(),
+        "--".to_owned(),
+        relative.to_owned(),
+    ];
+    let output = run_git_owned(&cached_args, repo_root, "Could not get diff")?;
+    if !output.trim().is_empty() {
+        return Ok(output);
+    }
+    // A tracked file with no worktree or staged changes has no diff; only
+    // untracked files get a synthetic new-file diff below.
+    let tracked_check = vec![
+        "ls-files".to_owned(),
+        "--error-unmatch".to_owned(),
+        "--".to_owned(),
+        relative.to_owned(),
+    ];
+    if run_git_owned(&tracked_check, repo_root, "Could not check index").is_ok() {
+        return Ok(String::new());
+    }
+    let path = repo_root.join(relative);
+    let Ok(metadata) = fs::metadata(&path) else {
+        return Ok(String::new());
+    };
+    if !metadata.is_file() {
+        return Ok(String::new());
+    }
+    let bytes = fs::read(&path).map_err(|error| format!("Could not read `{relative}`: {error}"))?;
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+    let sniff = bytes.len().min(8192);
+    if bytes[..sniff].contains(&0) {
+        return Ok(format!(
+            "diff --git a/{relative} b/{relative}\nnew file mode 100644\nBinary files /dev/null and b/{relative} differ\n"
+        ));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut diff = format!(
+        "diff --git a/{relative} b/{relative}\nnew file mode 100644\n--- /dev/null\n+++ b/{relative}\n@@ -0,0 +1,{} @@\n",
+        lines.len()
+    );
+    for line in lines {
+        diff.push('+');
+        diff.push_str(line);
+        diff.push('\n');
+    }
+    Ok(diff)
 }
 
 fn parse_status(output: &str, repo_root: &Path, workspace_root: &Path) -> GitStatus {
@@ -621,6 +693,58 @@ UU conflict.rs
                 .entries
                 .iter()
                 .any(|entry| entry.relative == "b.txt" && !entry.staged && entry.status == 'U')
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diff_for_path_covers_worktree_staged_and_untracked_files() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = scratch_dir("diff");
+        let run = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git runs")
+        };
+        if !run(&["init", "-q"]).status.success() {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        assert!(
+            run(&["config", "user.email", "snow@example.com"])
+                .status
+                .success()
+        );
+        assert!(run(&["config", "user.name", "Snow Tests"]).status.success());
+        fs::write(dir.join("file.txt"), "old line\n").unwrap();
+        assert!(run(&["add", "file.txt"]).status.success());
+        assert!(run(&["commit", "-q", "-m", "initial"]).status.success());
+        let repo = read_status(&dir).unwrap().repo_root;
+
+        assert!(diff_for_path(&repo, "file.txt").unwrap().trim().is_empty());
+        fs::write(dir.join("file.txt"), "new line\n").unwrap();
+        let worktree = diff_for_path(&repo, "file.txt").unwrap();
+        assert!(worktree.contains("-old line"), "{worktree}");
+        assert!(worktree.contains("+new line"), "{worktree}");
+
+        assert!(run(&["add", "file.txt"]).status.success());
+        let staged = diff_for_path(&repo, "file.txt").unwrap();
+        assert!(staged.contains("+new line"), "{staged}");
+
+        fs::write(dir.join("fresh.txt"), "hello\nworld\n").unwrap();
+        let synthetic = diff_for_path(&repo, "fresh.txt").unwrap();
+        assert!(synthetic.contains("new file mode 100644"), "{synthetic}");
+        assert!(synthetic.contains("+hello"), "{synthetic}");
+        assert!(synthetic.contains("+world"), "{synthetic}");
+        fs::write(dir.join("blob.bin"), b"bin\0ary").unwrap();
+        assert!(
+            diff_for_path(&repo, "blob.bin")
+                .unwrap()
+                .contains("Binary files")
         );
         let _ = fs::remove_dir_all(&dir);
     }

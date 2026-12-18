@@ -935,10 +935,13 @@ impl SnowApp {
         let keyboard_enabled = self.palette_overlay.is_none()
             && self.dialog.is_none()
             && self.context_menu.is_none()
+            && self.diff_view.is_none()
             && !self.suppress_editor_input
             && !ui.memory(|memory| memory.has_focus(Id::new(super::output::CONSOLE_INPUT_ID)));
-        let mouse_enabled =
-            self.palette_overlay.is_none() && self.dialog.is_none() && self.context_menu.is_none();
+        let mouse_enabled = self.palette_overlay.is_none()
+            && self.dialog.is_none()
+            && self.context_menu.is_none()
+            && self.diff_view.is_none();
         let tab_width = self.settings.tab_width;
         let font_size = self.settings.font_size;
         let Some(tab) = self.tabs.get_mut(index) else {

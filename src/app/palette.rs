@@ -423,6 +423,7 @@ fn command_icon(definition: &CommandDef) -> Icon {
         ClearOutput => Icon::Trash,
         ShowGit => Icon::Branch,
         RefreshGit => Icon::Refresh,
+        ShowDiff => Icon::Diff,
     }
 }
 
@@ -2696,6 +2697,7 @@ impl SnowApp {
                         ("Go to symbol", Some(CommandId::GoToSymbol), ""),
                         ("Show files", Some(CommandId::ShowExplorer), ""),
                         ("Show Git", Some(CommandId::ShowGit), ""),
+                        ("Show file diff", Some(CommandId::ShowDiff), ""),
                         ("Toggle sidebar", Some(CommandId::ToggleSidebar), ""),
                         ("Toggle theme", Some(CommandId::ToggleTheme), ""),
                         ("Open settings", Some(CommandId::OpenSettings), ""),
