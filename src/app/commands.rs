@@ -41,6 +41,7 @@ pub enum CommandId {
     RunCurrentFile,
     StopTask,
     ToggleOutput,
+    OpenConsole,
     ClearOutput,
     ShowGit,
     RefreshGit,
@@ -85,6 +86,7 @@ impl CommandId {
             Self::RunCurrentFile => "run_current_file",
             Self::StopTask => "stop_task",
             Self::ToggleOutput => "toggle_output",
+            Self::OpenConsole => "open_console",
             Self::ClearOutput => "clear_output",
             Self::ShowGit => "show_git",
             Self::RefreshGit => "refresh_git",
@@ -517,6 +519,13 @@ pub const COMMANDS: &[CommandDef] = &[
         keywords: "show hide panel results terminal tasks",
     },
     CommandDef {
+        id: CommandId::OpenConsole,
+        label: "Open Console",
+        category: "Run",
+        shortcut: "Ctrl+`",
+        keywords: "terminal shell command build run console prompt",
+    },
+    CommandDef {
         id: CommandId::ClearOutput,
         label: "Clear Output",
         category: "Run",
@@ -561,6 +570,7 @@ pub fn shortcut_bindings() -> Vec<(Modifiers, Key, CommandId)> {
         (command | shift, Key::G, ShowGit),
         (command | alt, Key::T, ToggleTheme),
         (command | shift, Key::U, ToggleOutput),
+        (command, Key::Backtick, OpenConsole),
         (command | shift, Key::D, DuplicateLine),
         (command, Key::T, GoToSymbol),
         (command, Key::Slash, ToggleLineComment),
@@ -648,6 +658,7 @@ mod tests {
             CommandId::RunCurrentFile,
             CommandId::StopTask,
             CommandId::ToggleOutput,
+            CommandId::OpenConsole,
             CommandId::ClearOutput,
             CommandId::ShowGit,
             CommandId::RefreshGit,
@@ -738,6 +749,7 @@ mod tests {
             "Ctrl+,",
             "Ctrl+0",
             "Ctrl+Shift+Down",
+            "Ctrl+`",
         ] {
             let (modifiers, key) = parse_shortcut(spec).unwrap_or_else(|| panic!("{spec}"));
             assert_eq!(

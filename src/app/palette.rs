@@ -352,6 +352,7 @@ fn command_icon(definition: &CommandDef) -> Icon {
         RunDefaultTask | RunCargoCheck | RunCargoTest | RunCargoRun | RunCurrentFile => Icon::Play,
         StopTask => Icon::Square,
         ToggleOutput => Icon::Terminal,
+        OpenConsole => Icon::Terminal,
         ClearOutput => Icon::Trash,
         ShowGit => Icon::Branch,
         RefreshGit => Icon::Refresh,
@@ -2600,6 +2601,7 @@ impl SnowApp {
                     &[
                         ("Run default task", Some(CommandId::RunDefaultTask), ""),
                         ("Stop running task", Some(CommandId::StopTask), ""),
+                        ("Open console", Some(CommandId::OpenConsole), ""),
                         ("Run Cargo check", Some(CommandId::RunCargoCheck), ""),
                         ("Run Cargo test", Some(CommandId::RunCargoTest), ""),
                         ("Run Cargo run", Some(CommandId::RunCargoRun), ""),

@@ -19,6 +19,7 @@ pub enum TaskKind {
     CargoTest,
     CargoRun,
     CurrentFile,
+    Console,
 }
 
 impl TaskKind {
@@ -28,6 +29,7 @@ impl TaskKind {
             Self::CargoTest => "Cargo Test",
             Self::CargoRun => "Cargo Run",
             Self::CurrentFile => "Run Current File",
+            Self::Console => "Console",
         }
     }
 }
@@ -40,6 +42,31 @@ pub struct TaskSpec {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+}
+
+impl TaskSpec {
+    /// Human-readable command shown above the output (`$ cargo check`).
+    pub fn command_line(&self) -> String {
+        if self.kind == TaskKind::Console {
+            return self
+                .args
+                .last()
+                .cloned()
+                .unwrap_or_else(|| self.program.clone());
+        }
+        let mut command = self.program.clone();
+        for argument in &self.args {
+            command.push(' ');
+            if argument.contains(' ') {
+                command.push('"');
+                command.push_str(argument);
+                command.push('"');
+            } else {
+                command.push_str(argument);
+            }
+        }
+        command
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +149,7 @@ pub fn resolve_task(
                 TaskKind::CargoCheck => ("check", "cargo check"),
                 TaskKind::CargoTest => ("test", "cargo test"),
                 TaskKind::CargoRun => ("run", "cargo run"),
-                TaskKind::CurrentFile => unreachable!(),
+                TaskKind::CurrentFile | TaskKind::Console => unreachable!(),
             };
             Ok(TaskSpec {
                 kind,
@@ -180,7 +207,36 @@ pub fn resolve_task(
                 cwd,
             })
         }
+        TaskKind::Console => Err("Console commands are built by shell_spec.".to_owned()),
     }
+}
+
+/// Build a task that runs a free-form shell command in `cwd`.
+///
+/// On Windows the command goes through `cmd /C`; elsewhere through `sh -c`.
+pub fn shell_spec(command: &str, cwd: PathBuf) -> Result<TaskSpec, String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("Enter a command to run.".to_owned());
+    }
+    #[cfg(windows)]
+    let (program, args) = ("cmd".to_owned(), vec!["/C".to_owned(), command.to_owned()]);
+    #[cfg(not(windows))]
+    let (program, args) = ("sh".to_owned(), vec!["-c".to_owned(), command.to_owned()]);
+    let label = command
+        .lines()
+        .next()
+        .unwrap_or(command)
+        .chars()
+        .take(120)
+        .collect::<String>();
+    Ok(TaskSpec {
+        kind: TaskKind::Console,
+        label,
+        program,
+        args,
+        cwd,
+    })
 }
 
 /// The default task for the play button: `cargo check` in a Cargo project,
@@ -385,6 +441,59 @@ mod tests {
         let cargo = default_task(Some(&root), Some(&script)).unwrap();
         assert_eq!(cargo.kind, TaskKind::CargoCheck);
         assert_eq!(cargo.program, "cargo");
+    }
+
+    #[test]
+    fn shell_spec_wraps_commands_and_runs_through_the_shell() {
+        let cwd = scratch_dir("shell");
+        assert!(shell_spec("   ", cwd.clone()).is_err());
+        let spec = shell_spec("echo shell-probe", cwd.clone()).unwrap();
+        assert_eq!(spec.kind, TaskKind::Console);
+        assert_eq!(spec.label, "echo shell-probe");
+        assert_eq!(spec.cwd, cwd);
+        assert_eq!(spec.command_line(), "echo shell-probe");
+        #[cfg(windows)]
+        {
+            assert_eq!(spec.program, "cmd");
+            assert_eq!(spec.args[0], "/C");
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(spec.program, "sh");
+            assert_eq!(spec.args[0], "-c");
+        }
+        #[cfg(not(any(windows, unix)))]
+        return;
+        #[cfg(any(windows, unix))]
+        {
+            let running = spawn(&spec).unwrap();
+            let mut output = Vec::new();
+            let mut finished = None;
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    break;
+                };
+                match running
+                    .events
+                    .recv_timeout(remaining.min(Duration::from_millis(250)))
+                {
+                    Ok(TaskEvent::Line { text, .. }) => output.push(text),
+                    Ok(TaskEvent::Finished { exit_code, success }) => {
+                        finished = Some((exit_code, success));
+                        break;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            assert!(
+                output.iter().any(|line| line.contains("shell-probe")),
+                "output was {output:?}"
+            );
+            assert_eq!(finished, Some((Some(0), true)));
+        }
     }
 
     #[test]

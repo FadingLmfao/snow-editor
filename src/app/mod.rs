@@ -57,6 +57,7 @@ pub const PANEL_GAP: f32 = 10.0;
 pub const PANEL_RADIUS: u8 = 12;
 pub const SIDEBAR_WIDTH: f32 = 292.0;
 pub const EDITOR_HEADER_HEIGHT: f32 = 50.0;
+pub const TAB_STRIP_HEIGHT: f32 = 38.0;
 
 const STATUS_LIFETIME: Duration = Duration::from_millis(3600);
 const TOAST_LIFETIME: Duration = Duration::from_millis(4200);
@@ -1600,6 +1601,7 @@ impl SnowApp {
             CommandId::RunCurrentFile => self.run_task(crate::task::TaskKind::CurrentFile),
             CommandId::StopTask => self.stop_task(),
             CommandId::ToggleOutput => self.toggle_output(),
+            CommandId::OpenConsole => self.focus_console(),
             CommandId::ClearOutput => self.clear_output(),
             CommandId::ShowGit => {
                 widgets::clear_text_focus(ctx);

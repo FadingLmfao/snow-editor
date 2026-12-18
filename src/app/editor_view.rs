@@ -17,10 +17,12 @@ use eframe::egui::{
 };
 
 use super::widgets::{self, FIND_INPUT_ID, FIND_REPLACE_ID};
-use super::{BracketCache, EDITOR_HEADER_HEIGHT, PANEL_RADIUS, SnowApp, StatusKind, Tab};
+use super::{
+    BracketCache, EDITOR_HEADER_HEIGHT, PANEL_RADIUS, SnowApp, StatusKind, TAB_STRIP_HEIGHT, Tab,
+};
 use crate::editor::{LineEnding, LiteralMatch, Motion, Position, search};
 use crate::icons::{Icon, IconStyle, paint_icon};
-use crate::syntax::{Highlighter, LineState, TokenKind};
+use crate::syntax::{Highlighter, Language, LineState, TokenKind};
 use crate::theme::{Palette, medium, mono, sans, syntax_color, with_alpha};
 
 // -------------------------------------------------------------------------
@@ -257,6 +259,239 @@ impl SnowApp {
     /// The floating editor card: document header, code surface and a quiet
     /// in-card footer. There is no tab strip — open documents live in the
     /// sidebar's "Open" list, leaving the editor top clean and content-first.
+    fn show_tab_strip(&mut self, ui: &mut Ui, rect: Rect) {
+        let palette = self.palette();
+        let ctx = ui.ctx().clone();
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius {
+                nw: PANEL_RADIUS - 1,
+                ne: PANEL_RADIUS - 1,
+                sw: 0,
+                se: 0,
+            },
+            palette.chrome,
+        );
+        struct TabItem {
+            id: u64,
+            index: usize,
+            title: String,
+            language: Language,
+            dirty: bool,
+            active: bool,
+            hint: String,
+        }
+        let previous_active = ui.memory(|memory| {
+            memory
+                .data
+                .get_temp::<u64>(Id::new("snow-tab-active-known"))
+        });
+        let items: Vec<TabItem> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| TabItem {
+                id: tab.id,
+                index,
+                title: tab.title.clone(),
+                language: tab.language,
+                dirty: tab.doc.is_dirty(),
+                active: self.active_tab == Some(index),
+                hint: tab
+                    .doc
+                    .path()
+                    .map(|path| super::displayable_path(path).display().to_string())
+                    .unwrap_or_else(|| "Unsaved draft".to_owned()),
+            })
+            .collect();
+        let plus_rect =
+            Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(26.0, 26.0));
+        let plus_clicked = widgets::icon_button(
+            ui,
+            "tab-new",
+            plus_rect,
+            Icon::Plus,
+            false,
+            Some("New text file (Ctrl+N)"),
+            palette,
+        )
+        .clicked();
+        let tabs_area = Rect::from_min_max(
+            pos2(rect.left() + 6.0, rect.top() + 4.0),
+            pos2(plus_rect.left() - 8.0, rect.bottom()),
+        );
+        let mut activate: Option<usize> = None;
+        let mut close: Option<usize> = None;
+        if tabs_area.width() > 20.0 {
+            ui.scope_builder(UiBuilder::new().max_rect(tabs_area), |ui| {
+                ScrollArea::horizontal()
+                    .id_salt("snow-tab-strip")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            for item in &items {
+                                let font = if item.active {
+                                    medium(11.5)
+                                } else {
+                                    sans(11.5)
+                                };
+                                let measure = widgets::truncated_galley(
+                                    &ctx,
+                                    &item.title,
+                                    font.clone(),
+                                    palette.text_muted,
+                                    120.0,
+                                );
+                                let width = (70.0 + measure.size().x).clamp(92.0, 190.0);
+                                let (tab_rect, response) = ui.allocate_exact_size(
+                                    vec2(width, tabs_area.height()),
+                                    Sense::click(),
+                                );
+                                let response = response
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text(item.hint.clone());
+                                let close_rect = Rect::from_center_size(
+                                    pos2(tab_rect.right() - 16.0, tab_rect.center().y),
+                                    vec2(20.0, 20.0),
+                                );
+                                let close_response = ui
+                                    .interact(
+                                        close_rect,
+                                        Id::new(("editor-tab-close", item.id)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Close tab");
+                                let hovered = response.hovered();
+                                let close_hovered = close_response.hovered();
+                                let painter = ui.painter().with_clip_rect(tab_rect.intersect(rect));
+                                if item.active {
+                                    let tab_bg = Rect::from_min_max(
+                                        pos2(tab_rect.left() + 2.0, tab_rect.top() + 4.0),
+                                        pos2(tab_rect.right() - 2.0, tab_rect.bottom()),
+                                    );
+                                    painter.rect_filled(
+                                        tab_bg,
+                                        CornerRadius {
+                                            nw: 7,
+                                            ne: 7,
+                                            sw: 0,
+                                            se: 0,
+                                        },
+                                        palette.editor,
+                                    );
+                                    let accent = Rect::from_min_size(
+                                        pos2(tab_bg.left() + 9.0, tab_bg.bottom() - 2.0),
+                                        vec2((tab_bg.width() - 18.0).max(0.0), 2.0),
+                                    );
+                                    painter.rect_filled(
+                                        accent,
+                                        CornerRadius::same(1),
+                                        palette.accent,
+                                    );
+                                } else if hovered {
+                                    let hover_bg = Rect::from_min_max(
+                                        pos2(tab_rect.left() + 3.0, tab_rect.top() + 6.0),
+                                        pos2(tab_rect.right() - 3.0, tab_rect.bottom() - 3.0),
+                                    );
+                                    painter.rect_filled(
+                                        hover_bg,
+                                        CornerRadius::same(6),
+                                        palette.hover,
+                                    );
+                                }
+                                widgets::paint_file_badge(
+                                    &painter,
+                                    Rect::from_center_size(
+                                        pos2(tab_rect.left() + 18.0, tab_rect.center().y),
+                                        Vec2::splat(15.0),
+                                    ),
+                                    item.language,
+                                    palette,
+                                );
+                                let title_max = (width - 70.0).max(20.0);
+                                let title_galley = widgets::truncated_galley(
+                                    &ctx,
+                                    &item.title,
+                                    font,
+                                    if item.active || hovered {
+                                        palette.text
+                                    } else {
+                                        palette.text_muted
+                                    },
+                                    title_max,
+                                );
+                                painter.galley(
+                                    pos2(
+                                        tab_rect.left() + 33.0,
+                                        tab_rect.center().y - title_galley.size().y / 2.0,
+                                    ),
+                                    title_galley,
+                                    Color32::PLACEHOLDER,
+                                );
+                                if item.dirty && !(hovered || close_hovered) {
+                                    painter.circle_filled(close_rect.center(), 3.0, palette.amber);
+                                } else if hovered || close_hovered || item.active {
+                                    if close_hovered {
+                                        painter.rect_filled(
+                                            close_rect,
+                                            CornerRadius::same(5),
+                                            palette.active,
+                                        );
+                                    }
+                                    paint_icon(
+                                        &painter,
+                                        Rect::from_center_size(
+                                            close_rect.center(),
+                                            Vec2::splat(11.0),
+                                        ),
+                                        Icon::Close,
+                                        IconStyle::new(if close_hovered {
+                                            palette.text
+                                        } else {
+                                            palette.text_faint
+                                        })
+                                        .stroke(1.45),
+                                    );
+                                }
+                                if item.active && previous_active != Some(item.id) {
+                                    ui.scroll_to_rect(tab_rect, Some(egui::Align::Center));
+                                }
+                                if close_response.clicked() || response.middle_clicked() {
+                                    close = Some(item.index);
+                                } else if response.clicked() {
+                                    activate = Some(item.index);
+                                }
+                            }
+                        });
+                    });
+            });
+        }
+        if let Some(id) = items.iter().find(|item| item.active).map(|item| item.id) {
+            ui.memory_mut(|memory| {
+                memory
+                    .data
+                    .insert_temp(Id::new("snow-tab-active-known"), id);
+            });
+        }
+        if close.is_none() && activate.is_none() && plus_clicked {
+            widgets::clear_text_focus(&ctx);
+            self.new_untitled();
+            self.suppress_editor_input = true;
+        }
+        if let Some(index) = close {
+            widgets::clear_text_focus(&ctx);
+            self.request_close_tab(index);
+            self.suppress_editor_input = true;
+        } else if let Some(index) = activate {
+            widgets::clear_text_focus(&ctx);
+            self.activate_tab(index);
+            self.suppress_editor_input = true;
+        }
+    }
+
     pub(super) fn show_editor_card(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette();
         widgets::paint_card(ui, rect, PANEL_RADIUS, palette.editor, palette, true);
@@ -276,7 +511,12 @@ impl SnowApp {
             }
             return;
         };
-        let header_rect = Rect::from_min_size(inner.min, vec2(inner.width(), EDITOR_HEADER_HEIGHT));
+        let tab_strip_rect = Rect::from_min_size(inner.min, vec2(inner.width(), TAB_STRIP_HEIGHT));
+        self.show_tab_strip(ui, tab_strip_rect);
+        let header_rect = Rect::from_min_size(
+            pos2(inner.left(), tab_strip_rect.bottom()),
+            vec2(inner.width(), EDITOR_HEADER_HEIGHT),
+        );
         self.show_editor_header(ui, header_rect, index);
         let separator_y = header_rect.bottom() + 0.5;
         ui.painter().line_segment(
@@ -375,8 +615,9 @@ impl SnowApp {
         let center_y = rect.center().y;
         let right_edge = rect.right() - 14.0;
 
-        // Right cluster: run, find, encoding, indentation and line ending.
-        let run_rect = Rect::from_center_size(pos2(right_edge - 43.0, center_y), vec2(26.0, 26.0));
+        // Right cluster: console, find, encoding, indentation and line ending.
+        let console_rect =
+            Rect::from_center_size(pos2(right_edge - 43.0, center_y), vec2(26.0, 26.0));
         let find_rect = Rect::from_center_size(pos2(right_edge - 13.0, center_y), vec2(26.0, 26.0));
         let mut cursor_right = right_edge - 60.0;
         let utf8_galley = painter.layout_no_wrap("UTF-8".to_owned(), mono(9.5), palette.text_faint);
@@ -494,13 +735,13 @@ impl SnowApp {
             palette,
         )
         .clicked();
-        let run_clicked = widgets::icon_button(
+        let console_clicked = widgets::icon_button(
             ui,
-            "editor-header-run",
-            run_rect,
-            Icon::Play,
+            "editor-header-console",
+            console_rect,
+            Icon::Terminal,
             false,
-            Some("Run task (F5)"),
+            Some("Console (Ctrl+`)"),
             palette,
         )
         .clicked();
@@ -521,8 +762,9 @@ impl SnowApp {
             palette,
         );
 
-        if run_clicked {
-            self.run_default_task();
+        if console_clicked {
+            widgets::clear_text_focus(&ctx);
+            self.focus_console();
         } else if find_clicked {
             widgets::clear_text_focus(&ctx);
             self.open_find(false);
@@ -693,7 +935,8 @@ impl SnowApp {
         let keyboard_enabled = self.palette_overlay.is_none()
             && self.dialog.is_none()
             && self.context_menu.is_none()
-            && !self.suppress_editor_input;
+            && !self.suppress_editor_input
+            && !ui.memory(|memory| memory.has_focus(Id::new(super::output::CONSOLE_INPUT_ID)));
         let mouse_enabled =
             self.palette_overlay.is_none() && self.dialog.is_none() && self.context_menu.is_none();
         let tab_width = self.settings.tab_width;

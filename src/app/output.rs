@@ -5,12 +5,12 @@
 //! previous one, and the drawer is keyboard-free beyond its toolbar buttons and
 //! the Run/Stop/Toggle Output commands.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, Rect, ScrollArea, Stroke, Ui, UiBuilder, Vec2, pos2,
+    self, Align2, Color32, Id, Key, Rect, ScrollArea, Stroke, Ui, UiBuilder, Vec2, pos2,
     scroll_area::ScrollBarVisibility, vec2,
 };
 
@@ -22,6 +22,9 @@ use crate::theme::{Palette, medium, mono, sans};
 
 const MAX_OUTPUT_LINES: usize = 5000;
 const OUTPUT_ROW_HEIGHT: f32 = 17.0;
+const CONSOLE_BAR_HEIGHT: f32 = 40.0;
+const MAX_CONSOLE_HISTORY: usize = 50;
+pub(super) const CONSOLE_INPUT_ID: &str = "snow-console-input";
 
 enum OutputLine {
     Command(String),
@@ -53,6 +56,10 @@ pub(super) struct TaskPanel {
     status: OutputStatus,
     label: String,
     stop_requested: bool,
+    pub console_input: String,
+    console_history: Vec<String>,
+    history_index: Option<usize>,
+    pub console_needs_focus: bool,
 }
 
 impl Default for TaskPanel {
@@ -64,6 +71,10 @@ impl Default for TaskPanel {
             status: OutputStatus::Idle,
             label: String::new(),
             stop_requested: false,
+            console_input: String::new(),
+            console_history: Vec::new(),
+            history_index: None,
+            console_needs_focus: false,
         }
     }
 }
@@ -76,18 +87,10 @@ impl TaskPanel {
     fn attach(&mut self, running: RunningTask) {
         self.visible = true;
         self.lines.clear();
-        let mut command = running.spec.program.clone();
-        for argument in &running.spec.args {
-            command.push(' ');
-            if argument.contains(' ') {
-                command.push('"');
-                command.push_str(argument);
-                command.push('"');
-            } else {
-                command.push_str(argument);
-            }
-        }
-        self.lines.push(OutputLine::Command(format!("$ {command}")));
+        self.lines.push(OutputLine::Command(format!(
+            "$ {}",
+            running.spec.command_line()
+        )));
         self.label = running.spec.label.clone();
         self.status = OutputStatus::Running;
         self.stop_requested = false;
@@ -113,6 +116,21 @@ impl TaskPanel {
 
     fn clear(&mut self) {
         self.lines.clear();
+    }
+
+    fn record_history(&mut self, command: &str) {
+        if self
+            .console_history
+            .last()
+            .is_none_or(|last| last != command)
+        {
+            self.console_history.push(command.to_owned());
+            if self.console_history.len() > MAX_CONSOLE_HISTORY {
+                let overflow = self.console_history.len() - MAX_CONSOLE_HISTORY;
+                self.console_history.drain(0..overflow);
+            }
+        }
+        self.history_index = None;
     }
 
     /// Populate the drawer with representative output for UI screenshots.
@@ -271,6 +289,51 @@ impl SnowApp {
 
     pub(super) fn toggle_output(&mut self) {
         self.task.visible = !self.task.visible;
+        if self.task.visible {
+            self.task.console_needs_focus = true;
+            self.suppress_editor_input = true;
+        }
+    }
+
+    /// Open the output drawer and focus the console prompt.
+    pub(super) fn focus_console(&mut self) {
+        self.task.visible = true;
+        self.task.console_needs_focus = true;
+        self.suppress_editor_input = true;
+    }
+
+    /// Run the current console input as a shell command in the workspace root.
+    pub(super) fn submit_console_command(&mut self) {
+        let command = self.task.console_input.trim().to_owned();
+        if command.is_empty() {
+            return;
+        }
+        if self.task.is_running() {
+            self.push_status(
+                "Stop the running task before starting another command",
+                StatusKind::Info,
+            );
+            return;
+        }
+        let cwd = self
+            .workspace_root()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.active_tab_ref()
+                    .and_then(|tab| tab.doc.path())
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        match task::shell_spec(&command, cwd) {
+            Ok(spec) => {
+                self.task.record_history(&command);
+                self.task.console_input.clear();
+                self.start_task_spec(spec);
+                self.task.console_needs_focus = true;
+                self.suppress_editor_input = true;
+            }
+            Err(message) => self.task.fail(message),
+        }
     }
 
     pub(super) fn clear_output(&mut self) {
@@ -302,11 +365,17 @@ impl SnowApp {
             IconStyle::new(palette.accent).stroke(1.4),
         );
         let title = if self.task.label.is_empty() {
-            "Output"
+            "Console"
         } else {
             self.task.label.as_str()
         };
-        let title_galley = painter.layout_no_wrap(title.to_owned(), medium(11.5), palette.text);
+        let title_galley = widgets::truncated_galley(
+            ui.ctx(),
+            title,
+            medium(11.5),
+            palette.text,
+            (header.width() - 260.0).max(80.0),
+        );
         painter.galley(
             pos2(
                 header.left() + 34.0,
@@ -335,7 +404,7 @@ impl SnowApp {
             close_rect,
             Icon::Close,
             false,
-            Some("Close output"),
+            Some("Close console"),
             palette,
         )
         .clicked()
@@ -375,7 +444,7 @@ impl SnowApp {
 
         let lines_rect = Rect::from_min_max(
             pos2(rect.left() + 1.0, header.bottom()),
-            pos2(rect.right() - 1.0, rect.bottom()),
+            pos2(rect.right() - 1.0, rect.bottom() - CONSOLE_BAR_HEIGHT),
         );
 
         if self.task.lines.is_empty() {
@@ -386,7 +455,7 @@ impl SnowApp {
                     (message_owned.as_str(), palette.rose)
                 }
                 _ => (
-                    "Press F5 or the play button to run a task. Output streams here.",
+                    "Type a command below and press Enter. F5 runs the default task.",
                     palette.text_faint,
                 ),
             };
@@ -458,6 +527,75 @@ impl SnowApp {
                         }
                     });
             });
+        }
+
+        // Console prompt bar at the bottom of the drawer.
+        let console_bar = Rect::from_min_max(
+            pos2(rect.left() + 1.0, rect.bottom() - CONSOLE_BAR_HEIGHT),
+            pos2(rect.right() - 1.0, rect.bottom()),
+        );
+        painter.line_segment(
+            [
+                pos2(console_bar.left(), console_bar.top() + 0.5),
+                pos2(console_bar.right(), console_bar.top() + 0.5),
+            ],
+            Stroke::new(1.0, palette.border),
+        );
+        painter.text(
+            pos2(console_bar.left() + 17.0, console_bar.center().y),
+            Align2::LEFT_CENTER,
+            "$",
+            mono(11.5),
+            palette.accent,
+        );
+        let input_rect = Rect::from_min_max(
+            pos2(console_bar.left() + 31.0, console_bar.top() + 6.0),
+            pos2(console_bar.right() - 12.0, console_bar.bottom() - 6.0),
+        );
+        let console_response = widgets::singleline_input(
+            ui,
+            CONSOLE_INPUT_ID,
+            input_rect,
+            &mut self.task.console_input,
+            "Run a command… e.g. cargo build, cargo run, git status",
+            sans(11.5),
+            12.0,
+            palette,
+        );
+        if self.task.console_needs_focus {
+            console_response.request_focus();
+            self.task.console_needs_focus = false;
+            self.suppress_editor_input = true;
+        }
+        let console_focused = ui.memory(|memory| memory.has_focus(Id::new(CONSOLE_INPUT_ID)));
+        if console_focused {
+            self.suppress_editor_input = true;
+            let (enter, up, down) = ui.input(|input| {
+                (
+                    input.key_pressed(Key::Enter),
+                    input.key_pressed(Key::ArrowUp),
+                    input.key_pressed(Key::ArrowDown),
+                )
+            });
+            if up && !self.task.console_history.is_empty() {
+                let next = match self.task.history_index {
+                    None => self.task.console_history.len() - 1,
+                    Some(index) => index.saturating_sub(1),
+                };
+                self.task.history_index = Some(next);
+                self.task.console_input = self.task.console_history[next].clone();
+            } else if down && self.task.history_index.is_some() {
+                let next = self.task.history_index.unwrap_or(0) + 1;
+                if next < self.task.console_history.len() {
+                    self.task.history_index = Some(next);
+                    self.task.console_input = self.task.console_history[next].clone();
+                } else {
+                    self.task.history_index = None;
+                    self.task.console_input.clear();
+                }
+            } else if enter {
+                self.submit_console_command();
+            }
         }
 
         if stop {

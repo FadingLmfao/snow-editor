@@ -381,6 +381,12 @@ impl SnowApp {
                 }
                 continue;
             }
+            if let Some(command) = token.strip_prefix("console:") {
+                self.task.visible = true;
+                self.task.console_input = command.to_owned();
+                self.submit_console_command();
+                continue;
+            }
         }
     }
 }

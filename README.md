@@ -28,25 +28,29 @@ Snow Editor features a minimal, floating-window design with two carefully design
 |---|---|
 | ![Commands](docs/screenshots/command-palette.png) | ![Symbols](docs/screenshots/symbols.png) |
 
-| Project Search | Task Output |
+| Project Search | Project Replace |
 |---|---|
-| ![Search](docs/screenshots/project-search.png) | ![Tasks](docs/screenshots/tasks.png) |
+| ![Search](docs/screenshots/project-search.png) | ![Replace](docs/screenshots/search-replace.png) |
 
-| Project Replace | Replace Confirmation |
+| Replace Confirmation | Task Output |
 |---|---|
-| ![Replace](docs/screenshots/search-replace.png) | ![Replace confirmation](docs/screenshots/replace-confirm.png) |
+| ![Replace confirmation](docs/screenshots/replace-confirm.png) | ![Tasks](docs/screenshots/tasks.png) |
 
 | Git Commit | Disk Change Warning |
 |---|---|
 | ![Git commit](docs/screenshots/git-commit.png) | ![Disk conflict](docs/screenshots/disk-conflict.png) |
 
-| Keyboard Shortcuts | Settings |
+| Console | Keyboard Shortcuts |
 |---|---|
-| ![Shortcuts](docs/screenshots/shortcuts.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Console](docs/screenshots/console.png) | ![Shortcuts](docs/screenshots/shortcuts.png) |
 
-| Porcelain in action | Empty workspace |
+| Settings | Porcelain in action |
 |---|---|
-| ![Porcelain](docs/screenshots/porcelain.png) | ![Empty](docs/screenshots/empty.png) |
+| ![Settings](docs/screenshots/settings.png) | ![Porcelain](docs/screenshots/porcelain.png) |
+
+| Empty workspace | |
+|---|---|
+| ![Empty](docs/screenshots/empty.png) | |
 
 ---
 
@@ -67,7 +71,7 @@ Snow Editor already includes a range of tools for everyday development.
 
 **Workspace Management**
 - Built-in file explorer with create, rename and delete for files and folders.
-- Multiple open documents with dirty indicators, quick close and reopen.
+- Horizontal editor tab strip above the code with file badges, dirty dots, hover close buttons, middle-click close and a `+` button for new files; the sidebar stays focused on files, search, Git and settings.
 - Quick file search with `Ctrl + P`.
 - Project-wide search and replace across files with case and regular-expression options, a confirmation step, unsaved-file skipping and automatic reload of open clean tabs.
 - External-change watcher: clean open files reload automatically when changed on disk; dirty tabs show a `Disk changed` chip and warning instead of silently merging.
@@ -80,7 +84,8 @@ Snow Editor already includes a range of tools for everyday development.
 **Developer Tools**
 - Command palette for quick access to editor actions.
 - Built-in task runner for Cargo (`check`, `test`, `run`) and the current script file (`.py`, `.js`/`.mjs`/`.cjs`, `.sh`/`.bash`, `.rb`).
-- Live streaming command output in an in-editor drawer, with stop (`Shift + F5`), clear, toggle (`Ctrl + Shift + U`) and exit status.
+- Integrated command console in the output drawer: open it with `` Ctrl + ` `` or the terminal button/command palette, type any shell command (for example `cargo build`, `cargo run` or `git status`), and stream its output in the workspace root. Up/Down browses recent command history.
+- Live streaming command output in an in-editor drawer, with stop (`Shift + F5`), clear, toggle (`Ctrl + Shift + U`), close and exit status.
 - Customisable keyboard shortcuts: open Keyboard Shortcuts (Settings or command palette), click any shortcut row, press the new chord, and it is saved immediately. Conflicts are rejected, and `Reset all` restores the defaults. Overrides live under `keybindings` in `settings.json`.
 - Full shortcut reference sheet with Editing, View, Run and Mouse sections.
 
@@ -104,6 +109,7 @@ Snow Editor already includes a range of tools for everyday development.
 | Move line up / down | `Alt + Up` / `Alt + Down` |
 | Duplicate line | `Ctrl + Shift + D` |
 | Run default task / stop task | `F5` / `Shift + F5` |
+| Open console | `` Ctrl + ` `` |
 | Toggle output drawer | `Ctrl + Shift + U` |
 | Show files / Git | `Ctrl + Shift + E` / `Ctrl + Shift + G` |
 | Toggle sidebar / theme | `Ctrl + B` / `Ctrl + Alt + T` |
@@ -116,7 +122,7 @@ The in-app Keyboard Shortcuts sheet is the full, rebindable reference.
 
 Snow Editor takes a different approach to the traditional IDE layout.
 
-Rather than filling the screen with toolbars, panels and tabs, the interface uses a floating layout designed to keep attention on the code.
+Rather than filling the screen with heavy toolbars and nested panels, the interface uses a floating layout designed to keep attention on the code, with a quiet horizontal tab strip for open documents.
 
 The goal is to create an environment that feels modern, comfortable and uncluttered without sacrificing useful functionality.
 
@@ -200,7 +206,7 @@ The compiled executable will be available in `target/release/`.
 
 Snow Editor is an early-stage project and is actively being developed.
 
-The core editing experience, workspace management, search and replace, themes, developer tools, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
+The core editing experience, workspace management, search and replace, themes, developer tools, command console, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
 
 However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
 
@@ -231,6 +237,8 @@ Keep this checklist updated as work lands.
 - [x] Toggle line comments, move/duplicate lines and matching-bracket highlighting.
 - [x] Go to Symbol (`Ctrl + T` / `@`).
 - [x] Task runner with streaming output drawer for Cargo and scripts.
+- [x] Command console in the output drawer for arbitrary workspace shell commands, with history, streaming output and stop/clear.
+- [x] Horizontal editor tab strip; open documents moved out of the sidebar.
 - [x] Command palette and command icons for all new actions.
 - [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
 - [x] Project-wide replace with confirmation, unsaved-file skipping and clean-tab reload.
@@ -265,7 +273,7 @@ Keep this checklist updated as work lands.
 - Project-wide replace rewrites files on disk and has no undo history; it skips open tabs with unsaved changes and binary/oversized/non-UTF-8 files, and has no per-match preview yet. Literal mode replaces literally; regex mode expands `$1`/`${name}` captures. Confirmation counts come from the search snapshot while files are matched again when the replace runs.
 - External-change detection is a 900 ms poll of open saved files' modification time and size, not a full filesystem watcher. Same-size edits within one timestamp tick could be missed, and tree changes still need Refresh. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
-- The task runner is one-way (no PTY or interactive stdin), supports one task at a time, and kills only the direct child on stop. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
+- The task runner and console are one-way (no PTY or interactive stdin), support one task at a time, and kill only the direct child on stop. Console commands run through `cmd /C` on Windows and `sh -c` elsewhere, so interactive programs will not work; the last 50 commands are kept in history. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
 - Go to Symbol uses heuristic line scanning rather than a full parser.
 - Bracket matching handles literal bracket characters and does not skip brackets inside strings or comments.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
