@@ -164,7 +164,12 @@ pub fn button(
             IconStyle::new(text_color).stroke(1.6),
         );
     }
-    paint_galley_clipped(&clipped, pos2(start_x + icon_size + gap, text_y), galley);
+    let text_x = if icon.is_some() {
+        start_x + icon_size + gap
+    } else {
+        start_x
+    };
+    paint_galley_clipped(&clipped, pos2(text_x, text_y), galley);
 
     response
 }

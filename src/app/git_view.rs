@@ -418,17 +418,17 @@ impl SnowApp {
             if !entries.is_empty() {
                 let actions_y = card.bottom() + 10.0;
                 let stage_all_rect =
-                    Rect::from_min_size(pos2(rect.left() + 12.0, actions_y), vec2(86.0, 28.0));
+                    Rect::from_min_size(pos2(rect.left() + 12.0, actions_y), vec2(92.0, 28.0));
                 let commit_rect = Rect::from_min_size(
-                    pos2(rect.right() - 12.0 - 96.0, actions_y),
-                    vec2(96.0, 28.0),
+                    pos2(rect.right() - 12.0 - 104.0, actions_y),
+                    vec2(104.0, 28.0),
                 );
                 if widgets::button(
                     ui,
                     "git-stage-all",
                     stage_all_rect,
                     "Stage all",
-                    None,
+                    Some(Icon::Plus),
                     ButtonKind::Secondary,
                     palette,
                 )
@@ -447,7 +447,7 @@ impl SnowApp {
                     "git-commit",
                     commit_rect,
                     &commit_label,
-                    None,
+                    Some(Icon::Check),
                     if staged_count > 0 {
                         ButtonKind::Primary
                     } else {

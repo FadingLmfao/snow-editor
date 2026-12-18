@@ -94,7 +94,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Nocturne dark theme.
 - Porcelain light theme.
 - Adjustable editor font size and configurable indentation.
-- Custom SVG icon system with 40 editable assets in `assets/icons/`, parsed and painted in-engine.
+- Custom SVG icon system with 42 editable assets in `assets/icons/`, parsed and painted in-engine (including search, case-sensitive, regex, replace and keyboard glyphs).
 
 ---
 
@@ -256,7 +256,7 @@ Keep this checklist updated as work lands.
 - [x] File explorer, quick open, project-wide regex search/replace and file operations.
 - [x] Nocturne and Porcelain themes plus adjustable font size and indentation.
 - [x] Find and replace, undo/redo grouping, auto-indent and bracket closing.
-- [x] SVG icon system: 40 editable assets in `assets/icons/`.
+- [x] SVG icon system: 42 editable assets in `assets/icons/`.
 - [x] Toggle line comments, move/duplicate lines and matching-bracket highlighting.
 - [x] Go to Symbol (`Ctrl + T` / `@`).
 - [x] Task runner with streaming output drawer for Cargo and scripts.

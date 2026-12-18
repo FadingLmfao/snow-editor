@@ -1491,15 +1491,6 @@ impl SnowApp {
                         pos2(input_left, row_top),
                         pos2(input_right, row_top + 34.0),
                     );
-                    paint_icon(
-                        &painter,
-                        Rect::from_center_size(
-                            pos2(query_surface.left() + 16.0, query_surface.center().y),
-                            Vec2::splat(14.0),
-                        ),
-                        Icon::Search,
-                        IconStyle::new(palette_ref.text_faint).stroke(1.4),
-                    );
                     let query_response = widgets::singleline_input(
                         ui,
                         FIND_INPUT_ID,
@@ -1509,6 +1500,15 @@ impl SnowApp {
                         crate::theme::sans(12.5),
                         32.0,
                         palette_ref,
+                    );
+                    paint_icon(
+                        &painter,
+                        Rect::from_center_size(
+                            pos2(query_surface.left() + 16.0, query_surface.center().y),
+                            Vec2::splat(14.0),
+                        ),
+                        Icon::Search,
+                        IconStyle::new(palette_ref.text_faint).stroke(1.4),
                     );
                     if tab.find.needs_focus {
                         query_response.request_focus();
@@ -1578,13 +1578,13 @@ impl SnowApp {
                         pos2(pos.x + width - 60.0, row_top + 17.0),
                         vec2(28.0, 24.0),
                     );
-                    let case = widgets::chip(
+                    let case = widgets::icon_button(
                         ui,
                         "find-case",
                         case_rect,
-                        "Aa",
+                        Icon::CaseSensitive,
                         tab.find.case_sensitive,
-                        "Match case",
+                        Some("Match case"),
                         palette_ref,
                     );
                     if case.clicked() {
@@ -1617,16 +1617,7 @@ impl SnowApp {
                         let replace_top = pos.y + 46.0;
                         let replace_surface = Rect::from_min_max(
                             pos2(input_left, replace_top),
-                            pos2(pos.x + width - 190.0, replace_top + 34.0),
-                        );
-                        paint_icon(
-                            &painter,
-                            Rect::from_center_size(
-                                pos2(replace_surface.left() + 16.0, replace_surface.center().y),
-                                Vec2::splat(14.0),
-                            ),
-                            Icon::Replace,
-                            IconStyle::new(palette_ref.text_faint).stroke(1.4),
+                            pos2(pos.x + width - 206.0, replace_top + 34.0),
                         );
                         let replace_response = widgets::singleline_input(
                             ui,
@@ -1638,20 +1629,29 @@ impl SnowApp {
                             32.0,
                             palette_ref,
                         );
+                        paint_icon(
+                            &painter,
+                            Rect::from_center_size(
+                                pos2(replace_surface.left() + 16.0, replace_surface.center().y),
+                                Vec2::splat(14.0),
+                            ),
+                            Icon::Replace,
+                            IconStyle::new(palette_ref.text_faint).stroke(1.4),
+                        );
                         let replace_button_rect = Rect::from_min_size(
-                            pos2(pos.x + width - 184.0, replace_top + 3.0),
-                            vec2(74.0, 28.0),
+                            pos2(pos.x + width - 200.0, replace_top + 3.0),
+                            vec2(84.0, 28.0),
                         );
                         let replace_all_rect = Rect::from_min_size(
-                            pos2(pos.x + width - 104.0, replace_top + 3.0),
-                            vec2(92.0, 28.0),
+                            pos2(pos.x + width - 108.0, replace_top + 3.0),
+                            vec2(96.0, 28.0),
                         );
                         let replace_button = widgets::button(
                             ui,
                             "find-replace-one",
                             replace_button_rect,
                             "Replace",
-                            None,
+                            Some(Icon::Replace),
                             widgets::ButtonKind::Secondary,
                             palette_ref,
                         );
@@ -1660,7 +1660,7 @@ impl SnowApp {
                             "find-replace-all",
                             replace_all_rect,
                             "Replace All",
-                            None,
+                            Some(Icon::Replace),
                             widgets::ButtonKind::Secondary,
                             palette_ref,
                         );

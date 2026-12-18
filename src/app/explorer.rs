@@ -1070,15 +1070,6 @@ impl SnowApp {
             pos2(rect.left() + 12.0, rect.top() + 8.0),
             pos2(rect.right() - 12.0, rect.top() + 42.0),
         );
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                pos2(input_rect.left() + 16.0, input_rect.center().y),
-                Vec2::splat(14.0),
-            ),
-            Icon::Search,
-            IconStyle::new(palette.text_faint).stroke(1.4),
-        );
         let query_response = widgets::singleline_input(
             ui,
             SEARCH_INPUT_ID,
@@ -1088,6 +1079,15 @@ impl SnowApp {
             sans(12.5),
             32.0,
             palette,
+        );
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                pos2(input_rect.left() + 16.0, input_rect.center().y),
+                Vec2::splat(14.0),
+            ),
+            Icon::Search,
+            IconStyle::new(palette.text_faint).stroke(1.4),
         );
         if self.search.needs_focus {
             query_response.request_focus();
@@ -1113,12 +1113,22 @@ impl SnowApp {
         );
         if self.search.replace_open {
             let replace_button_rect = Rect::from_min_size(
-                pos2(replace_rect.right() - 92.0, replace_rect.top() + 1.0),
-                vec2(92.0, 30.0),
+                pos2(replace_rect.right() - 104.0, replace_rect.top() + 1.0),
+                vec2(104.0, 30.0),
             );
             let replace_input_rect = Rect::from_min_max(
                 replace_rect.min,
                 pos2(replace_button_rect.left() - 8.0, replace_rect.max.y),
+            );
+            let replace_response = widgets::singleline_input(
+                ui,
+                "snow-search-replace-input",
+                replace_input_rect,
+                &mut self.search.replace_query,
+                "Replace with",
+                sans(12.0),
+                32.0,
+                palette,
             );
             paint_icon(
                 ui.painter(),
@@ -1132,16 +1142,6 @@ impl SnowApp {
                 Icon::Replace,
                 IconStyle::new(palette.text_faint).stroke(1.4),
             );
-            let replace_response = widgets::singleline_input(
-                ui,
-                "snow-search-replace-input",
-                replace_input_rect,
-                &mut self.search.replace_query,
-                "Replace with",
-                sans(12.0),
-                32.0,
-                palette,
-            );
             if self.search.replace_needs_focus {
                 replace_response.request_focus();
                 self.search.replace_needs_focus = false;
@@ -1152,7 +1152,7 @@ impl SnowApp {
                 "search-replace-all",
                 replace_button_rect,
                 "Replace all",
-                None,
+                Some(Icon::Replace),
                 ButtonKind::Secondary,
                 palette,
             )
@@ -1170,24 +1170,24 @@ impl SnowApp {
         };
         let mut x = rect.left() + 12.0;
         let case_rect = Rect::from_min_size(pos2(x, options_y), vec2(30.0, 24.0));
-        let case = widgets::chip(
+        let case = widgets::icon_button(
             ui,
             "search-case",
             case_rect,
-            "Aa",
+            Icon::CaseSensitive,
             self.search.case_sensitive,
-            "Match case",
+            Some("Match case"),
             palette,
         );
         x += 34.0;
         let regex_rect = Rect::from_min_size(pos2(x, options_y), vec2(30.0, 24.0));
-        let regex = widgets::chip(
+        let regex = widgets::icon_button(
             ui,
             "search-regex",
             regex_rect,
-            ".*",
+            Icon::Regex,
             self.search.use_regex,
-            "Use regular expression",
+            Some("Use regular expression"),
             palette,
         );
         x += 34.0;
@@ -1870,7 +1870,7 @@ impl SnowApp {
                             "settings-shortcuts",
                             button_rect,
                             "Keyboard shortcuts",
-                            None,
+                            Some(Icon::Keyboard),
                             ButtonKind::Secondary,
                             palette,
                         )
