@@ -13,6 +13,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, text::TextFormat, vec2,
 };
 
+use super::git_view::git_status_color;
 use super::palette::Dialog;
 use super::widgets::{self, ButtonKind, SEARCH_INPUT_ID};
 use super::{
@@ -213,6 +214,7 @@ impl SnowApp {
             match activity {
                 Activity::Explorer => self.show_explorer_panel(ui, content_rect),
                 Activity::Search => self.show_search_panel(ui, content_rect),
+                Activity::Git => self.show_git_panel(ui, content_rect),
                 Activity::Settings => self.show_settings_panel(ui, content_rect),
             }
         });
@@ -401,9 +403,10 @@ impl SnowApp {
         let segments = [
             (Activity::Explorer, "Files"),
             (Activity::Search, "Search"),
+            (Activity::Git, "Git"),
             (Activity::Settings, "Settings"),
         ];
-        let seg_w = seg_rect.width() / 3.0;
+        let seg_w = seg_rect.width() / segments.len() as f32;
         let mut requested = None;
         {
             let painter = ui.painter();
@@ -468,6 +471,9 @@ impl SnowApp {
             if activity == Activity::Search {
                 self.search.needs_focus = true;
                 self.suppress_editor_input = true;
+            }
+            if activity == Activity::Git {
+                self.request_git_refresh();
             }
         }
         if open_folder {
@@ -709,6 +715,17 @@ impl SnowApp {
             .as_ref()
             .is_some_and(|workspace| workspace.index.truncated);
         let body_rect = Rect::from_min_max(pos2(rect.left(), body_top), rect.max);
+        let git_badges: HashMap<PathBuf, char> = self
+            .git
+            .status()
+            .map(|status| {
+                status
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.path.clone(), entry.status))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         if rows.is_empty() {
             ui.painter().text(
@@ -800,10 +817,19 @@ impl SnowApp {
                                 );
                             }
                             let text_x = base + 36.0;
-                            let right_pad = if row.dirty { 22.0 } else { 10.0 };
+                            let git_badge = if row.is_dir {
+                                None
+                            } else {
+                                git_badges.get(&row.path).copied()
+                            };
+                            let right_pad = 10.0
+                                + if row.dirty { 12.0 } else { 0.0 }
+                                + if git_badge.is_some() { 13.0 } else { 0.0 };
                             let max_width = (pill.right() - text_x - right_pad).max(20.0);
                             let color = if row.active || hovered {
                                 palette.text
+                            } else if let Some(status) = git_badge {
+                                git_status_color(status, palette)
                             } else {
                                 palette.text_muted
                             };
@@ -819,9 +845,30 @@ impl SnowApp {
                                 galley,
                                 Color32::PLACEHOLDER,
                             );
+                            let mut marker_x = pill.right() - 11.0;
+                            if let Some(status) = git_badge {
+                                let letter = painter.layout_no_wrap(
+                                    status.to_string(),
+                                    mono(9.0),
+                                    git_status_color(status, palette),
+                                );
+                                marker_x -= letter.size().x + 5.0;
+                                painter.galley(
+                                    pos2(marker_x, row_rect.center().y - letter.size().y / 2.0),
+                                    letter,
+                                    Color32::PLACEHOLDER,
+                                );
+                            }
                             if row.dirty {
                                 painter.circle_filled(
-                                    pos2(pill.right() - 12.0, row_rect.center().y),
+                                    pos2(
+                                        if git_badge.is_some() {
+                                            marker_x - 5.0
+                                        } else {
+                                            pill.right() - 12.0
+                                        },
+                                        row_rect.center().y,
+                                    ),
                                     2.6,
                                     palette.amber,
                                 );
@@ -1752,6 +1799,7 @@ impl SnowApp {
             Some(SettingsAction::TabWidth(width)) => self.set_tab_width(width),
             Some(SettingsAction::Spaces(spaces)) => self.set_insert_spaces(spaces),
             Some(SettingsAction::Shortcuts) => {
+                self.shortcut_editor = Default::default();
                 self.dialog = Some(Dialog::Shortcuts);
                 self.suppress_editor_input = true;
             }

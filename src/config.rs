@@ -5,6 +5,7 @@
 //! defaults and reports a warning instead of preventing the editor from
 //! starting — while every value is validated and clamped after deserialization.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::theme::ThemeKind;
 
 pub const MAX_RECENT_FOLDERS: usize = 8;
+pub const MAX_SESSION_FILES: usize = 24;
 pub const MIN_FONT_SIZE: f32 = 11.0;
 pub const MAX_FONT_SIZE: f32 = 28.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -25,6 +27,12 @@ pub struct Settings {
     pub tab_width: usize,
     pub insert_spaces: bool,
     pub recent_folders: Vec<PathBuf>,
+    /// Open documents remembered for session restore on the next launch.
+    pub session_files: Vec<PathBuf>,
+    /// Active document from the previous session, if it is in `session_files`.
+    pub active_file: Option<PathBuf>,
+    /// User shortcut overrides: command config key -> chord (e.g. `save` -> `Ctrl+S`).
+    pub keybindings: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -35,6 +43,9 @@ impl Default for Settings {
             tab_width: 4,
             insert_spaces: true,
             recent_folders: Vec::new(),
+            session_files: Vec::new(),
+            active_file: None,
+            keybindings: BTreeMap::new(),
         }
     }
 }
@@ -58,6 +69,29 @@ impl Settings {
             }
         }
         self.recent_folders = unique;
+
+        self.session_files.retain(|path| path.is_absolute());
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for path in self.session_files.drain(..) {
+            if !seen.contains(&path) {
+                seen.push(path);
+            }
+            if seen.len() >= MAX_SESSION_FILES {
+                break;
+            }
+        }
+        self.session_files = seen;
+        if let Some(active) = &self.active_file
+            && (!active.is_absolute() || !self.session_files.contains(active))
+        {
+            self.active_file = None;
+        }
+        self.keybindings.retain(|command, chord| {
+            !command.trim().is_empty()
+                && command.len() <= 48
+                && chord.len() <= 40
+                && !chord.chars().any(char::is_control)
+        });
     }
 
     /// Record a folder as most-recently-used, moving it to the front.
@@ -70,6 +104,24 @@ impl Settings {
 
     pub fn last_folder(&self) -> Option<&Path> {
         self.recent_folders.first().map(PathBuf::as_path)
+    }
+
+    /// Remember the current open documents and active document for session
+    /// restore. Untitled buffers are naturally absent (they have no path).
+    pub fn remember_session(&mut self, files: &[PathBuf], active: Option<&Path>) {
+        self.session_files.clear();
+        for file in files {
+            if file.is_absolute()
+                && !self.session_files.contains(file)
+                && self.session_files.len() < MAX_SESSION_FILES
+            {
+                self.session_files.push(file.clone());
+            }
+        }
+        self.active_file = active
+            .filter(|path| path.is_absolute())
+            .map(Path::to_path_buf)
+            .filter(|path| self.session_files.contains(path));
     }
 
     pub fn load() -> LoadOutcome {
@@ -202,6 +254,7 @@ mod tests {
                 PathBuf::from("C:\\work\\one"),
                 PathBuf::from("C:\\work\\two"),
             ],
+            ..Settings::default()
         };
         settings.sanitize();
         assert_eq!(settings.font_size, MAX_FONT_SIZE);
@@ -247,6 +300,30 @@ mod tests {
     }
 
     #[test]
+    fn remember_session_filters_dedupes_caps_and_validates_active() {
+        let mut settings = Settings::default();
+        let files: Vec<PathBuf> = (0..30)
+            .map(|index| PathBuf::from(format!("C:\\work\\file{index}.rs")))
+            .collect();
+        settings.remember_session(&files, Some(Path::new("C:\\work\\file2.rs")));
+        assert_eq!(settings.session_files.len(), MAX_SESSION_FILES);
+        assert_eq!(
+            settings.active_file.as_deref(),
+            Some(Path::new("C:\\work\\file2.rs"))
+        );
+        settings.remember_session(
+            &[
+                PathBuf::from("relative.rs"),
+                PathBuf::from("C:\\a.rs"),
+                PathBuf::from("C:\\a.rs"),
+            ],
+            Some(Path::new("C:\\missing.rs")),
+        );
+        assert_eq!(settings.session_files, vec![PathBuf::from("C:\\a.rs")]);
+        assert_eq!(settings.active_file, None);
+    }
+
+    #[test]
     fn save_load_round_trip() {
         let dir = scratch_dir();
         let path = dir.join("settings.json");
@@ -256,6 +333,7 @@ mod tests {
             tab_width: 2,
             insert_spaces: true,
             recent_folders: vec![PathBuf::from("C:\\work\\snow")],
+            ..Settings::default()
         };
         settings.remember_folder(Path::new("C:\\work\\snow"));
         settings.save_to(&path).unwrap();

@@ -1,5 +1,7 @@
 //! Command catalogue shared by the command palette, shortcut handler and menus.
 
+use std::collections::BTreeMap;
+
 use eframe::egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,6 +11,8 @@ pub enum CommandId {
     OpenFolder,
     Save,
     SaveAs,
+    SaveAll,
+    RevertFile,
     CloseTab,
     QuickOpen,
     CommandPalette,
@@ -38,6 +42,221 @@ pub enum CommandId {
     StopTask,
     ToggleOutput,
     ClearOutput,
+    ShowGit,
+    RefreshGit,
+}
+
+impl CommandId {
+    /// Stable identifier used in `settings.json` keybinding overrides.
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::NewTextFile => "new_text_file",
+            Self::OpenFile => "open_file",
+            Self::OpenFolder => "open_folder",
+            Self::Save => "save",
+            Self::SaveAs => "save_as",
+            Self::SaveAll => "save_all",
+            Self::RevertFile => "revert_file",
+            Self::CloseTab => "close_tab",
+            Self::QuickOpen => "quick_open",
+            Self::CommandPalette => "command_palette",
+            Self::Find => "find",
+            Self::Replace => "replace",
+            Self::GoToLine => "go_to_line",
+            Self::ToggleSidebar => "toggle_sidebar",
+            Self::ToggleTheme => "toggle_theme",
+            Self::IncreaseFontSize => "increase_font_size",
+            Self::DecreaseFontSize => "decrease_font_size",
+            Self::ResetFontSize => "reset_font_size",
+            Self::ShowExplorer => "show_files",
+            Self::SearchInFiles => "search_in_files",
+            Self::OpenSettings => "open_settings",
+            Self::ReloadFolder => "reload_folder",
+            Self::KeyboardShortcuts => "keyboard_shortcuts",
+            Self::ToggleLineComment => "toggle_line_comment",
+            Self::MoveLineUp => "move_line_up",
+            Self::MoveLineDown => "move_line_down",
+            Self::DuplicateLine => "duplicate_line",
+            Self::GoToSymbol => "go_to_symbol",
+            Self::RunDefaultTask => "run_default_task",
+            Self::RunCargoCheck => "run_cargo_check",
+            Self::RunCargoTest => "run_cargo_test",
+            Self::RunCargoRun => "run_cargo_run",
+            Self::RunCurrentFile => "run_current_file",
+            Self::StopTask => "stop_task",
+            Self::ToggleOutput => "toggle_output",
+            Self::ClearOutput => "clear_output",
+            Self::ShowGit => "show_git",
+            Self::RefreshGit => "refresh_git",
+        }
+    }
+}
+
+pub fn command_label(id: CommandId) -> &'static str {
+    COMMANDS
+        .iter()
+        .find(|definition| definition.id == id)
+        .map_or("Unknown command", |definition| definition.label)
+}
+
+fn modifier_count(modifiers: Modifiers) -> u8 {
+    modifiers.alt as u8
+        + modifiers.shift as u8
+        + modifiers.ctrl as u8
+        + modifiers.command as u8
+        + modifiers.mac_cmd as u8
+}
+
+fn key_display(key: Key) -> String {
+    match key {
+        Key::ArrowUp => "Up".to_owned(),
+        Key::ArrowDown => "Down".to_owned(),
+        Key::ArrowLeft => "Left".to_owned(),
+        Key::ArrowRight => "Right".to_owned(),
+        Key::Escape => "Esc".to_owned(),
+        Key::Enter => "Enter".to_owned(),
+        Key::Space => "Space".to_owned(),
+        Key::Backspace => "Backspace".to_owned(),
+        Key::Delete => "Delete".to_owned(),
+        Key::Home => "Home".to_owned(),
+        Key::End => "End".to_owned(),
+        Key::PageUp => "PageUp".to_owned(),
+        Key::PageDown => "PageDown".to_owned(),
+        Key::Tab => "Tab".to_owned(),
+        Key::Minus => "-".to_owned(),
+        Key::Plus => "+".to_owned(),
+        Key::Equals => "=".to_owned(),
+        Key::Slash => "/".to_owned(),
+        Key::Comma => ",".to_owned(),
+        Key::Period => ".".to_owned(),
+        Key::Backtick => "`".to_owned(),
+        other => other.name().to_owned(),
+    }
+}
+
+/// Format a key chord the way the shortcut sheet and `settings.json` expect
+/// it, for example `Ctrl+Shift+P`, `Alt+Up`, `Ctrl+/` or `F5`.
+pub fn format_shortcut(key: Key, modifiers: Modifiers) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if modifiers.command {
+        parts.push("Ctrl".to_owned());
+    }
+    if modifiers.alt {
+        parts.push("Alt".to_owned());
+    }
+    if modifiers.shift {
+        parts.push("Shift".to_owned());
+    }
+    parts.push(key_display(key));
+    parts.join("+")
+}
+
+/// Parse a chord string from the shortcut editor or `settings.json`.
+pub fn parse_shortcut(spec: &str) -> Option<(Modifiers, Key)> {
+    let mut modifiers = Modifiers::NONE;
+    let mut key = None;
+    for raw in spec.split('+') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        match token.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" | "cmd" | "command" | "super" | "meta" => {
+                modifiers |= Modifiers::COMMAND;
+            }
+            "shift" => modifiers |= Modifiers::SHIFT,
+            "alt" | "option" => modifiers |= Modifiers::ALT,
+            _ => {
+                if key.is_some() {
+                    return None;
+                }
+                key = Key::from_name(token);
+                key?;
+            }
+        }
+    }
+    let key = key?;
+    if matches!(key, Key::Copy | Key::Cut | Key::Paste) {
+        return None;
+    }
+    Some((modifiers, key))
+}
+
+/// Build the chord label from a captured key event's modifiers.
+pub fn chord_from_key(key: Key, modifiers: Modifiers) -> Option<String> {
+    if matches!(key, Key::Copy | Key::Cut | Key::Paste) {
+        return None;
+    }
+    let mut normalized = Modifiers::NONE;
+    if modifiers.command {
+        normalized |= Modifiers::COMMAND;
+    }
+    if modifiers.alt {
+        normalized |= Modifiers::ALT;
+    }
+    if modifiers.shift {
+        normalized |= Modifiers::SHIFT;
+    }
+    Some(format_shortcut(key, normalized))
+}
+
+/// Resolve the active shortcut bindings after applying user overrides.
+pub fn effective_shortcut_bindings(
+    overrides: &BTreeMap<String, String>,
+) -> Vec<(Modifiers, Key, CommandId)> {
+    let mut bindings = shortcut_bindings();
+    for (command_key, chord) in overrides {
+        let Some(command) = COMMANDS
+            .iter()
+            .find(|definition| definition.id.config_key() == command_key)
+            .map(|definition| definition.id)
+        else {
+            continue;
+        };
+        bindings.retain(|(_, _, id)| *id != command);
+        if let Some((modifiers, key)) = parse_shortcut(chord) {
+            bindings.retain(|(existing_mods, existing_key, _)| {
+                !(*existing_mods == modifiers && *existing_key == key)
+            });
+            bindings.push((modifiers, key, command));
+        }
+    }
+    // More specific chords must be tested before less specific ones because
+    // egui's logical modifier matching ignores extra Shift/Alt.
+    bindings.sort_by_key(|(modifiers, _, _)| std::cmp::Reverse(modifier_count(*modifiers)));
+    bindings
+}
+
+/// Display label for a command, honouring an override when present.
+pub fn effective_shortcut_label(id: CommandId, overrides: &BTreeMap<String, String>) -> String {
+    if let Some(override_value) = overrides.get(id.config_key()) {
+        if override_value.trim().is_empty() {
+            return String::new();
+        }
+        return parse_shortcut(override_value)
+            .map(|(modifiers, key)| format_shortcut(key, modifiers))
+            .unwrap_or_else(|| override_value.clone());
+    }
+    COMMANDS
+        .iter()
+        .find(|definition| definition.id == id)
+        .map_or_else(String::new, |definition| definition.shortcut.to_owned())
+}
+
+/// Return the command already using `chord` (ignoring `command` itself), if
+/// any. Used to reject conflicting rebinds in the shortcut editor.
+pub fn shortcut_conflict(
+    overrides: &BTreeMap<String, String>,
+    command: CommandId,
+    chord: &str,
+) -> Option<&'static str> {
+    let (modifiers, key) = parse_shortcut(chord)?;
+    effective_shortcut_bindings(overrides)
+        .into_iter()
+        .find(|(existing_mods, existing_key, id)| {
+            *id != command && *existing_mods == modifiers && *existing_key == key
+        })
+        .map(|(_, _, id)| command_label(id))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +305,20 @@ pub const COMMANDS: &[CommandDef] = &[
         category: "File",
         shortcut: "Ctrl+Shift+S",
         keywords: "write copy rename export",
+    },
+    CommandDef {
+        id: CommandId::SaveAll,
+        label: "Save All",
+        category: "File",
+        shortcut: "Ctrl+Alt+S",
+        keywords: "write all documents files save",
+    },
+    CommandDef {
+        id: CommandId::RevertFile,
+        label: "Revert File from Disk…",
+        category: "File",
+        shortcut: "",
+        keywords: "reload discard changes undo disk reset",
     },
     CommandDef {
         id: CommandId::CloseTab,
@@ -290,6 +523,20 @@ pub const COMMANDS: &[CommandDef] = &[
         shortcut: "",
         keywords: "clear console log panel",
     },
+    CommandDef {
+        id: CommandId::ShowGit,
+        label: "Show Git",
+        category: "View",
+        shortcut: "Ctrl+Shift+G",
+        keywords: "source control branch changes status diff repository",
+    },
+    CommandDef {
+        id: CommandId::RefreshGit,
+        label: "Git: Refresh Status",
+        category: "Git",
+        shortcut: "",
+        keywords: "reload git status branch changes source control",
+    },
 ];
 
 /// Ordered keyboard bindings. More specific chords come first because
@@ -307,9 +554,11 @@ pub fn shortcut_bindings() -> Vec<(Modifiers, Key, CommandId)> {
         (command | shift, Key::O, OpenFolder),
         (command, Key::O, OpenFile),
         (command | shift, Key::S, SaveAs),
+        (command | alt, Key::S, SaveAll),
         (command, Key::S, Save),
         (command | shift, Key::F, SearchInFiles),
         (command | shift, Key::E, ShowExplorer),
+        (command | shift, Key::G, ShowGit),
         (command | alt, Key::T, ToggleTheme),
         (command | shift, Key::U, ToggleOutput),
         (command | shift, Key::D, DuplicateLine),
@@ -369,6 +618,8 @@ mod tests {
             CommandId::OpenFolder,
             CommandId::Save,
             CommandId::SaveAs,
+            CommandId::SaveAll,
+            CommandId::RevertFile,
             CommandId::CloseTab,
             CommandId::QuickOpen,
             CommandId::CommandPalette,
@@ -398,6 +649,8 @@ mod tests {
             CommandId::StopTask,
             CommandId::ToggleOutput,
             CommandId::ClearOutput,
+            CommandId::ShowGit,
+            CommandId::RefreshGit,
         ];
         let catalogue: HashSet<CommandId> =
             COMMANDS.iter().map(|definition| definition.id).collect();
@@ -459,6 +712,106 @@ mod tests {
                 definition.label,
                 definition.shortcut
             );
+        }
+    }
+
+    #[test]
+    fn shortcut_strings_round_trip_and_reject_invalid_input() {
+        assert_eq!(
+            parse_shortcut("Ctrl+Shift+P"),
+            Some((Modifiers::COMMAND | Modifiers::SHIFT, Key::P))
+        );
+        assert_eq!(
+            format_shortcut(Key::P, Modifiers::COMMAND | Modifiers::SHIFT),
+            "Ctrl+Shift+P"
+        );
+        assert_eq!(format_shortcut(Key::Slash, Modifiers::COMMAND), "Ctrl+/");
+        assert_eq!(format_shortcut(Key::ArrowUp, Modifiers::ALT), "Alt+Up");
+        assert_eq!(format_shortcut(Key::F5, Modifiers::NONE), "F5");
+        for spec in [
+            "Ctrl+Shift+P",
+            "Ctrl+/",
+            "Alt+Up",
+            "Shift+F5",
+            "F5",
+            "Ctrl+Alt+S",
+            "Ctrl+,",
+            "Ctrl+0",
+            "Ctrl+Shift+Down",
+        ] {
+            let (modifiers, key) = parse_shortcut(spec).unwrap_or_else(|| panic!("{spec}"));
+            assert_eq!(
+                parse_shortcut(&format_shortcut(key, modifiers)),
+                Some((modifiers, key)),
+                "{spec}"
+            );
+        }
+        assert!(parse_shortcut("").is_none());
+        assert!(parse_shortcut("Ctrl+").is_none());
+        assert!(parse_shortcut("Nope+G").is_none());
+        assert!(parse_shortcut("A+B").is_none());
+        assert!(parse_shortcut("Ctrl+Copy").is_none());
+    }
+
+    #[test]
+    fn keybindings_overrides_replace_defaults_and_detect_conflicts() {
+        let mut overrides = BTreeMap::new();
+        assert_eq!(effective_shortcut_label(Save, &overrides), "Ctrl+S");
+        overrides.insert("save".to_owned(), "Ctrl+Alt+Shift+S".to_owned());
+        let bindings = effective_shortcut_bindings(&overrides);
+        assert!(!bindings.iter().any(|(mods, key, id)| {
+            *id == Save && *mods == Modifiers::COMMAND && *key == Key::S
+        }));
+        assert!(bindings.iter().any(|(mods, key, id)| {
+            *id == Save
+                && *mods == (Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT)
+                && *key == Key::S
+        }));
+        assert_eq!(
+            effective_shortcut_label(Save, &overrides),
+            "Ctrl+Alt+Shift+S"
+        );
+        // Ctrl+S was freed when Save moved to another chord.
+        assert_eq!(shortcut_conflict(&overrides, Find, "Ctrl+S"), None);
+        assert_eq!(
+            shortcut_conflict(&overrides, Find, "Ctrl+Alt+Shift+S"),
+            Some("Save")
+        );
+        assert_eq!(
+            shortcut_conflict(&overrides, Find, "Ctrl+Shift+S"),
+            Some("Save As…")
+        );
+        assert_eq!(
+            shortcut_conflict(&overrides, Find, "Ctrl+Shift+Alt+F"),
+            None
+        );
+        // Clearing an override unbinds the command and frees its old chord.
+        let mut freed = overrides.clone();
+        freed.insert("save".to_owned(), String::new());
+        assert_eq!(shortcut_conflict(&freed, Find, "Ctrl+S"), None);
+        assert_eq!(effective_shortcut_label(Save, &freed), "");
+        // More specific chords are sorted before less specific ones.
+        let defaults = effective_shortcut_bindings(&BTreeMap::new());
+        let position = |wanted: CommandId| {
+            defaults
+                .iter()
+                .position(|(_, _, id)| *id == wanted)
+                .expect("binding exists")
+        };
+        assert!(position(CommandPalette) < position(QuickOpen));
+        assert!(position(StopTask) < position(RunDefaultTask));
+    }
+
+    #[test]
+    fn every_command_has_a_unique_config_key() {
+        let mut seen = HashSet::new();
+        for definition in COMMANDS {
+            assert!(
+                seen.insert(definition.id.config_key()),
+                "duplicate config key for {:?}",
+                definition.id
+            );
+            assert!(!definition.id.config_key().is_empty());
         }
     }
 }

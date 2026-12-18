@@ -13,6 +13,7 @@ mod editor_view;
 mod explorer;
 #[cfg(debug_assertions)]
 mod fixture;
+mod git_view;
 mod output;
 mod palette;
 mod widgets;
@@ -35,8 +36,15 @@ use crate::workspace::{self, WorkspaceError, WorkspaceIndex};
 use commands::CommandId;
 use editor_view::{FindState, HighlightCache};
 use explorer::{ContextMenuState, ProjectSearchState};
+use git_view::GitState;
 use output::TaskPanel;
 use palette::{Dialog, PaletteMode, PaletteState};
+
+#[derive(Default)]
+pub(super) struct ShortcutEditorState {
+    pub capture: Option<CommandId>,
+    pub message: Option<String>,
+}
 
 #[cfg(debug_assertions)]
 use fixture::FixtureScreenshot;
@@ -64,6 +72,7 @@ pub struct Launch {
 pub enum Activity {
     Explorer,
     Search,
+    Git,
     Settings,
 }
 
@@ -221,7 +230,9 @@ pub struct SnowApp {
     palette_overlay: Option<PaletteState>,
     dialog: Option<Dialog>,
     search: ProjectSearchState,
+    git: GitState,
     task: TaskPanel,
+    shortcut_editor: ShortcutEditorState,
     toasts: Vec<Toast>,
     status: Option<StatusMessage>,
     pending_close: Option<PendingClose>,
@@ -262,7 +273,9 @@ impl SnowApp {
             palette_overlay: None,
             dialog: None,
             search: ProjectSearchState::default(),
+            git: GitState::default(),
             task: TaskPanel::default(),
+            shortcut_editor: ShortcutEditorState::default(),
             toasts: Vec::new(),
             status: None,
             pending_close: None,
@@ -309,11 +322,28 @@ impl SnowApp {
                     format!("The path `{}` does not exist.", path.display()),
                 );
             }
-        } else if launch.restore
-            && let Some(folder) = app.settings.last_folder().map(Path::to_path_buf)
-            && folder.is_dir()
-        {
-            app.start_open_folder(folder);
+        } else if launch.restore {
+            if let Some(folder) = app.settings.last_folder().map(Path::to_path_buf)
+                && folder.is_dir()
+            {
+                app.start_open_folder(folder);
+            }
+            let session_files = app.settings.session_files.clone();
+            let active_file = app.settings.active_file.clone();
+            for path in session_files {
+                if path.is_file() {
+                    app.open_file(&path);
+                }
+            }
+            if let Some(active) = active_file
+                && let Some(index) = app
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.doc.path() == Some(active.as_path()))
+            {
+                app.activate_tab(index);
+            }
+            app.persist_session();
         }
         app
     }
@@ -504,6 +534,8 @@ impl SnowApp {
                     self.reveal_in_tree(&path);
                 }
                 self.push_status(format!("Opened {root_name}"), StatusKind::Success);
+                self.reset_git();
+                self.request_git_refresh();
             }
             ScanKind::Refresh => {
                 let dirs: HashSet<PathBuf> = index.dirs.keys().cloned().collect();
@@ -520,6 +552,8 @@ impl SnowApp {
                 {
                     self.reveal_in_tree(&path);
                 }
+                self.reset_git();
+                self.request_git_refresh();
             }
         }
     }
@@ -556,6 +590,27 @@ impl SnowApp {
         }
     }
 
+    /// Remember the open documents for the next launch. Only writes settings
+    /// when the document set or active document actually changed.
+    pub(super) fn persist_session(&mut self) {
+        let files: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.doc.path().map(Path::to_path_buf))
+            .collect();
+        let active = self
+            .active_tab_ref()
+            .and_then(|tab| tab.doc.path().map(Path::to_path_buf));
+        let previous_files = self.settings.session_files.clone();
+        let previous_active = self.settings.active_file.clone();
+        self.settings.remember_session(&files, active.as_deref());
+        if previous_files != self.settings.session_files
+            || previous_active != self.settings.active_file
+        {
+            self.persist_settings();
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Tabs and files
     // ---------------------------------------------------------------------
@@ -572,6 +627,7 @@ impl SnowApp {
             self.reveal_in_tree(&path);
         }
         self.context_menu = None;
+        self.persist_session();
     }
 
     pub(super) fn new_untitled(&mut self) {
@@ -587,6 +643,7 @@ impl SnowApp {
         self.tabs[index].reveal_cursor = true;
         self.suppress_editor_input = true;
         self.push_status(format!("Created {title}"), StatusKind::Info);
+        self.persist_session();
     }
 
     pub(super) fn open_file(&mut self, path: &Path) {
@@ -626,6 +683,7 @@ impl SnowApp {
                 self.active_tab = Some(index);
                 self.reveal_in_tree(&canonical);
                 self.suppress_editor_input = true;
+                self.persist_session();
             }
             Err(error) => {
                 self.push_toast(ToastKind::Error, format!("Could not open file: {error}"));
@@ -666,6 +724,7 @@ impl SnowApp {
             }
         }
         self.context_menu = None;
+        self.persist_session();
     }
 
     pub(super) fn close_tab_by_id(&mut self, id: u64) {
@@ -791,6 +850,7 @@ impl SnowApp {
                 // On-disk contents changed: any visible project-search hits are
                 // now potentially stale, so let the worker re-run.
                 self.search.invalidate_results();
+                self.request_git_refresh();
                 Ok(())
             }
             Err(error) => {
@@ -811,6 +871,89 @@ impl SnowApp {
         } else {
             let _ = self.save_tab(index);
         }
+    }
+
+    pub(super) fn save_all(&mut self) {
+        let dirty: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.doc.path().is_some() && tab.doc.is_dirty())
+            .map(|(index, _)| index)
+            .collect();
+        if dirty.is_empty() {
+            self.push_status("No unsaved changes to save", StatusKind::Info);
+            return;
+        }
+        let mut saved = 0usize;
+        let mut failed = 0usize;
+        for index in dirty {
+            match self.save_tab(index) {
+                Ok(()) => saved += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        let mut summary = format!("Saved {saved} file{}", if saved == 1 { "" } else { "s" });
+        if failed > 0 {
+            summary.push_str(&format!(" · {failed} failed"));
+        }
+        self.push_status(
+            summary,
+            if failed > 0 {
+                StatusKind::Error
+            } else {
+                StatusKind::Success
+            },
+        );
+    }
+
+    pub(super) fn request_revert_active_file(&mut self) {
+        let Some(tab) = self.active_tab_ref() else {
+            self.push_status("No file is open to revert", StatusKind::Info);
+            return;
+        };
+        if tab.doc.path().is_none() {
+            self.push_status(
+                "Save the untitled document before reverting",
+                StatusKind::Info,
+            );
+            return;
+        }
+        let tab_id = tab.id;
+        let name = tab.title.clone();
+        self.dialog = Some(Dialog::Revert {
+            tab_id,
+            name,
+            error: None,
+        });
+        self.suppress_editor_input = true;
+    }
+
+    /// Reload a tab from its on-disk file, discarding in-memory edits and
+    /// resetting undo/highlight caches.
+    pub(super) fn revert_tab(&mut self, tab_id: u64) -> Result<(), String> {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return Err("That document is no longer open.".to_owned());
+        };
+        let path = self.tabs[index]
+            .doc
+            .path()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "This document has never been saved.".to_owned())?;
+        let mut document = Document::from_path(&path).map_err(|error| error.to_string())?;
+        apply_editor_settings(&mut document, self.tabs[index].language, &self.settings);
+        let title = self.tabs[index].title.clone();
+        let tab = &mut self.tabs[index];
+        tab.doc = document;
+        tab.highlight.clear();
+        tab.find.invalidate();
+        tab.reveal_cursor = true;
+        tab.blink_reset = Instant::now();
+        tab.max_cols_version = u64::MAX;
+        tab.bracket_cache = None;
+        self.push_status(format!("Reverted {title}"), StatusKind::Success);
+        self.request_git_refresh();
+        Ok(())
     }
 
     pub(super) fn save_as_dialog(&mut self, index: usize) -> SaveOutcome {
@@ -884,6 +1027,7 @@ impl SnowApp {
             self.reveal_in_tree(&canonical);
             self.start_refresh();
         }
+        self.persist_session();
         let name = self
             .tabs
             .get(index)
@@ -974,7 +1118,7 @@ impl SnowApp {
         if self.dialog.is_some() || self.palette_overlay.is_some() || self.context_menu.is_some() {
             return;
         }
-        let bindings = commands::shortcut_bindings();
+        let bindings = commands::effective_shortcut_bindings(&self.settings.keybindings);
         let chosen = ctx.input_mut(|input| {
             for (modifiers, key, command) in &bindings {
                 if input.consume_key(*modifiers, *key) {
@@ -1010,6 +1154,8 @@ impl SnowApp {
                     self.push_status("No file is open to save", StatusKind::Info);
                 }
             }
+            CommandId::SaveAll => self.save_all(),
+            CommandId::RevertFile => self.request_revert_active_file(),
             CommandId::CloseTab => self.request_close_active_tab(),
             CommandId::QuickOpen => self.open_palette(PaletteMode::Files),
             CommandId::CommandPalette => self.open_palette(PaletteMode::Commands),
@@ -1061,6 +1207,7 @@ impl SnowApp {
             }
             CommandId::ReloadFolder => self.start_refresh(),
             CommandId::KeyboardShortcuts => {
+                self.shortcut_editor = ShortcutEditorState::default();
                 self.dialog = Some(Dialog::Shortcuts);
                 self.suppress_editor_input = true;
             }
@@ -1083,6 +1230,21 @@ impl SnowApp {
             CommandId::StopTask => self.stop_task(),
             CommandId::ToggleOutput => self.toggle_output(),
             CommandId::ClearOutput => self.clear_output(),
+            CommandId::ShowGit => {
+                widgets::clear_text_focus(ctx);
+                self.active_activity = Activity::Git;
+                self.sidebar_visible = true;
+                self.context_menu = None;
+                self.request_git_refresh();
+            }
+            CommandId::RefreshGit => {
+                if self.workspace.is_some() {
+                    self.request_git_refresh();
+                    self.push_status("Refreshing Git status…", StatusKind::Info);
+                } else {
+                    self.push_status("Open a folder to refresh Git status", StatusKind::Info);
+                }
+            }
         }
     }
 
@@ -1256,9 +1418,6 @@ impl SnowApp {
             .strip_prefix(&root)
             .map_err(|_| "That item is outside the open folder.".to_owned())?;
         if relative.as_os_str().is_empty() {
-            return Err("The workspace root cannot be deleted.".to_owned());
-        }
-        if relative.as_os_str().is_empty() {
             return Err("The workspace root cannot be renamed.".to_owned());
         }
         let new_path = workspace::rename_path(&root, relative, &new_name)
@@ -1310,6 +1469,7 @@ impl SnowApp {
                 self.selected_entry = Some(new_path.join(suffix));
             }
         }
+        self.persist_session();
         self.start_refresh();
         self.push_status("Renamed item", StatusKind::Success);
         Ok(())
@@ -1323,6 +1483,9 @@ impl SnowApp {
         let relative = target
             .strip_prefix(&root)
             .map_err(|_| "That item is outside the open folder.".to_owned())?;
+        if relative.as_os_str().is_empty() {
+            return Err("The workspace root cannot be deleted.".to_owned());
+        }
         let affected = |path: &Path| path == target || path.starts_with(target);
         if self
             .tabs
@@ -1445,6 +1608,7 @@ impl eframe::App for SnowApp {
 
         self.poll_workspace_scan(ctx);
         self.advance_task(ctx);
+        self.advance_git(ctx);
         self.advance_project_search(ctx);
         self.prune_transient(ctx);
 

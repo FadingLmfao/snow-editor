@@ -529,6 +529,35 @@ impl SnowApp {
                 galley,
                 Color32::PLACEHOLDER,
             );
+        } else if let Some(git) = self.git.status() {
+            let label = if git.entries.is_empty() {
+                git.branch.clone()
+            } else {
+                format!(
+                    "{}  ·  {} change{}",
+                    git.branch,
+                    git.entries.len(),
+                    if git.entries.len() == 1 { "" } else { "s" }
+                )
+            };
+            paint_icon(
+                &painter,
+                Rect::from_center_size(pos2(rect.left() + 21.0, center_y), Vec2::splat(11.0)),
+                Icon::Branch,
+                IconStyle::new(palette.text_faint).stroke(1.3),
+            );
+            let galley = widgets::truncated_galley(
+                ui.ctx(),
+                &label,
+                mono(9.5),
+                palette.text_faint,
+                (rect.width() - 160.0).max(80.0),
+            );
+            painter.galley(
+                pos2(rect.left() + 31.0, center_y - galley.size().y / 2.0),
+                galley,
+                Color32::PLACEHOLDER,
+            );
         }
         let cursor = tab.doc.cursor();
         let display_column = display_column_for_source(

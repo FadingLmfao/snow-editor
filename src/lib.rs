@@ -7,6 +7,7 @@ pub mod app;
 pub mod app_icon;
 pub mod config;
 pub mod editor;
+pub mod git;
 pub mod icons;
 pub mod platform;
 pub mod symbols;

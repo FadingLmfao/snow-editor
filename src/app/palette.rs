@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Key, Margin, Rect, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, Event, Frame, Id, Key, Margin, Rect,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
 
-use super::commands::{COMMANDS, CommandDef, CommandId};
+use super::commands::{self, COMMANDS, CommandDef, CommandId};
 use super::widgets::{self, ButtonKind, DIALOG_INPUT_ID, PALETTE_INPUT_ID};
 use super::{
     PendingClose, SaveOutcome, SnowApp, TITLEBAR_HEIGHT, WorkspaceState, displayable_path,
@@ -326,6 +326,8 @@ fn command_icon(definition: &CommandDef) -> Icon {
         OpenFolder => Icon::Folder,
         Save => Icon::Save,
         SaveAs => Icon::Edit,
+        SaveAll => Icon::Save,
+        RevertFile => Icon::Refresh,
         CloseTab => Icon::Close,
         QuickOpen => Icon::Search,
         CommandPalette => Icon::Snowflake,
@@ -351,6 +353,8 @@ fn command_icon(definition: &CommandDef) -> Icon {
         StopTask => Icon::Square,
         ToggleOutput => Icon::Terminal,
         ClearOutput => Icon::Trash,
+        ShowGit => Icon::Branch,
+        RefreshGit => Icon::Refresh,
     }
 }
 
@@ -431,6 +435,7 @@ impl SnowApp {
             return;
         };
         let palette = self.palette();
+        let keybindings = self.settings.keybindings.clone();
         state.refresh(
             self.workspace.as_ref(),
             &self.tabs,
@@ -655,11 +660,13 @@ impl SnowApp {
                                     })
                                     .stroke(1.45),
                                 );
-                                let shortcut_width = if definition.shortcut.is_empty() {
+                                let shortcut_label =
+                                    commands::effective_shortcut_label(definition.id, &keybindings);
+                                let shortcut_width = if shortcut_label.is_empty() {
                                     0.0
                                 } else {
                                     let galley = painter.layout_no_wrap(
-                                        definition.shortcut.to_owned(),
+                                        shortcut_label.clone(),
                                         mono(9.5),
                                         palette.text_muted,
                                     );
@@ -672,7 +679,7 @@ impl SnowApp {
                                 );
                                 let right_limit = row_rect.right() - 12.0;
                                 let shortcut_left = right_limit - shortcut_width;
-                                if !definition.shortcut.is_empty() {
+                                if !shortcut_label.is_empty() {
                                     let key_rect = Rect::from_min_size(
                                         pos2(shortcut_left, row_rect.center().y - 9.0),
                                         vec2(shortcut_width, 18.0),
@@ -689,7 +696,7 @@ impl SnowApp {
                                         StrokeKind::Inside,
                                     );
                                     let key_galley = painter.layout_no_wrap(
-                                        definition.shortcut.to_owned(),
+                                        shortcut_label,
                                         mono(9.5),
                                         palette.text_muted,
                                     );
@@ -996,6 +1003,11 @@ pub(super) enum Dialog {
         is_dir: bool,
         error: Option<String>,
     },
+    Revert {
+        tab_id: u64,
+        name: String,
+        error: Option<String>,
+    },
     GoToLine {
         input: String,
         error: Option<String>,
@@ -1089,6 +1101,11 @@ impl SnowApp {
                 is_dir,
                 error,
             } => self.show_delete_dialog(ctx, target, is_dir, error),
+            Dialog::Revert {
+                tab_id,
+                name,
+                error,
+            } => self.show_revert_dialog(ctx, tab_id, name, error),
             Dialog::GoToLine {
                 input,
                 error,
@@ -1110,6 +1127,7 @@ impl SnowApp {
 
     pub(super) fn dismiss_dialog(&mut self, ctx: &egui::Context) {
         self.dialog = None;
+        self.shortcut_editor = Default::default();
         widgets::clear_text_focus(ctx);
         if self.pending_close.is_some() {
             self.pending_close = None;
@@ -1708,6 +1726,120 @@ impl SnowApp {
         }
     }
 
+    fn show_revert_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: u64,
+        name: String,
+        error: Option<String>,
+    ) {
+        let palette = self.palette();
+        let width = 460.0;
+        let height = 196.0;
+        let mut action: Option<u8> = None;
+        let (outside, ()) = dialog_frame(ctx, width, height, palette, |ui, rect| {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.text(
+                pos2(rect.left() + 24.0, rect.top() + 20.0),
+                Align2::LEFT_TOP,
+                format!("Revert “{name}” from disk?"),
+                crate::theme::medium(15.0),
+                palette.text,
+            );
+            let message_galley = painter.layout(
+                "In-memory edits will be discarded and the file reloaded from disk. The undo history for this document will be reset."
+                    .to_owned(),
+                sans(12.0),
+                palette.text_muted,
+                width - 48.0,
+            );
+            painter.galley(
+                pos2(rect.left() + 24.0, rect.top() + 54.0),
+                message_galley,
+                Color32::PLACEHOLDER,
+            );
+            let hint_y = rect.top() + 112.0;
+            if let Some(message) = &error {
+                painter.text(
+                    pos2(rect.left() + 24.0, hint_y),
+                    Align2::LEFT_TOP,
+                    message,
+                    sans(11.0),
+                    palette.rose,
+                );
+            } else {
+                painter.text(
+                    pos2(rect.left() + 24.0, hint_y),
+                    Align2::LEFT_TOP,
+                    "This cannot be undone.",
+                    sans(11.0),
+                    palette.amber,
+                );
+            }
+            let buttons_y = rect.bottom() - 20.0 - 34.0;
+            let revert_rect = Rect::from_min_size(
+                pos2(rect.right() - 24.0 - 102.0, buttons_y),
+                vec2(102.0, 34.0),
+            );
+            let cancel_rect = Rect::from_min_size(
+                pos2(revert_rect.left() - 10.0 - 84.0, buttons_y),
+                vec2(84.0, 34.0),
+            );
+            if widgets::button(
+                ui,
+                "revert-confirm",
+                revert_rect,
+                "Revert",
+                Some(Icon::Refresh),
+                ButtonKind::Danger,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(1);
+            }
+            if widgets::button(
+                ui,
+                "revert-cancel",
+                cancel_rect,
+                "Cancel",
+                None,
+                ButtonKind::Ghost,
+                palette,
+            )
+            .clicked()
+            {
+                action = Some(0);
+            }
+        });
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        if outside || escape || action == Some(0) {
+            self.dismiss_dialog(ctx);
+            return;
+        }
+        if action == Some(1) {
+            match self.revert_tab(tab_id) {
+                Ok(()) => {
+                    self.dialog = None;
+                    widgets::clear_text_focus(ctx);
+                }
+                Err(message) => {
+                    self.dialog = Some(Dialog::Revert {
+                        tab_id,
+                        name,
+                        error: Some(message),
+                    });
+                }
+            }
+        } else {
+            self.dialog = Some(Dialog::Revert {
+                tab_id,
+                name,
+                error,
+            });
+        }
+    }
+
     fn show_goto_line_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -2053,31 +2185,34 @@ impl SnowApp {
 
     fn show_shortcuts_dialog(&mut self, ctx: &egui::Context) {
         let palette = self.palette();
-        type ShortcutSection = (&'static str, &'static [(&'static str, &'static str)]);
+        type ShortcutRow = (&'static str, Option<CommandId>, &'static str);
+        type ShortcutSection = (&'static str, &'static [ShortcutRow]);
         const COLUMNS: &[&[ShortcutSection]] = &[
             &[
                 (
                     "General",
                     &[
-                        ("Command palette", "Ctrl+Shift+P / F1"),
-                        ("Go to file", "Ctrl+P"),
-                        ("Go to line", "Ctrl+G"),
-                        ("Go to symbol", "Ctrl+T"),
-                        ("Show files", "Ctrl+Shift+E"),
-                        ("Toggle sidebar", "Ctrl+B"),
-                        ("Toggle theme", "Ctrl+Alt+T"),
-                        ("Open settings", "Ctrl+,"),
+                        ("Command palette", Some(CommandId::CommandPalette), ""),
+                        ("Go to file", Some(CommandId::QuickOpen), ""),
+                        ("Go to line", Some(CommandId::GoToLine), ""),
+                        ("Go to symbol", Some(CommandId::GoToSymbol), ""),
+                        ("Show files", Some(CommandId::ShowExplorer), ""),
+                        ("Show Git", Some(CommandId::ShowGit), ""),
+                        ("Toggle sidebar", Some(CommandId::ToggleSidebar), ""),
+                        ("Toggle theme", Some(CommandId::ToggleTheme), ""),
+                        ("Open settings", Some(CommandId::OpenSettings), ""),
                     ],
                 ),
                 (
                     "File",
                     &[
-                        ("New text file", "Ctrl+N"),
-                        ("Open file", "Ctrl+O"),
-                        ("Open folder", "Ctrl+Shift+O"),
-                        ("Save", "Ctrl+S"),
-                        ("Save as", "Ctrl+Shift+S"),
-                        ("Close editor", "Ctrl+W"),
+                        ("New text file", Some(CommandId::NewTextFile), ""),
+                        ("Open file", Some(CommandId::OpenFile), ""),
+                        ("Open folder", Some(CommandId::OpenFolder), ""),
+                        ("Save", Some(CommandId::Save), ""),
+                        ("Save as", Some(CommandId::SaveAs), ""),
+                        ("Save all", Some(CommandId::SaveAll), ""),
+                        ("Close editor", Some(CommandId::CloseTab), ""),
                     ],
                 ),
             ],
@@ -2085,27 +2220,33 @@ impl SnowApp {
                 (
                     "Editing",
                     &[
-                        ("Undo / redo", "Ctrl+Z / Ctrl+Y"),
-                        ("Select all", "Ctrl+A"),
-                        ("Cut / copy / paste", "Ctrl+X / C / V"),
-                        ("Find / replace", "Ctrl+F / Ctrl+H"),
-                        ("Search in folder", "Ctrl+Shift+F"),
-                        ("Next / previous match", "F3 / Shift+F3"),
-                        ("Toggle line comment", "Ctrl+/"),
-                        ("Move line up / down", "Alt+↑ / ↓"),
-                        ("Duplicate line", "Ctrl+Shift+D"),
-                        ("Indent / outdent", "Tab / Shift+Tab"),
-                        ("New line with indent", "Enter"),
-                        ("Auto-close brackets", "Type ( [ { \" '"),
+                        ("Undo / redo", None, "Ctrl+Z / Ctrl+Y"),
+                        ("Select all", None, "Ctrl+A"),
+                        ("Cut / copy / paste", None, "Ctrl+X / C / V"),
+                        ("Find", Some(CommandId::Find), ""),
+                        ("Replace", Some(CommandId::Replace), ""),
+                        ("Search in folder", Some(CommandId::SearchInFiles), ""),
+                        ("Next / previous match", None, "F3 / Shift+F3"),
+                        (
+                            "Toggle line comment",
+                            Some(CommandId::ToggleLineComment),
+                            "",
+                        ),
+                        ("Move line up", Some(CommandId::MoveLineUp), ""),
+                        ("Move line down", Some(CommandId::MoveLineDown), ""),
+                        ("Duplicate line", Some(CommandId::DuplicateLine), ""),
+                        ("Indent / outdent", None, "Tab / Shift+Tab"),
+                        ("New line with indent", None, "Enter"),
+                        ("Auto-close brackets", None, "Type ( [ { \" '"),
                     ],
                 ),
                 (
                     "View",
                     &[
-                        ("Font size", "Ctrl+= / Ctrl+- / Ctrl+0"),
-                        ("Toggle output", "Ctrl+Shift+U"),
-                        ("Move by word", "Ctrl+← / →"),
-                        ("Document start / end", "Ctrl+Home / End"),
+                        ("Font size", None, "Ctrl+= / Ctrl+- / Ctrl+0"),
+                        ("Toggle output", Some(CommandId::ToggleOutput), ""),
+                        ("Move by word", None, "Ctrl+← / →"),
+                        ("Document start / end", None, "Ctrl+Home / End"),
                     ],
                 ),
             ],
@@ -2113,55 +2254,68 @@ impl SnowApp {
                 (
                     "Run",
                     &[
-                        ("Run default task", "F5"),
-                        ("Stop running task", "Shift+F5"),
-                        ("Run Cargo check / test / run", "Command palette"),
-                        ("Run current file", "Command palette"),
+                        ("Run default task", Some(CommandId::RunDefaultTask), ""),
+                        ("Stop running task", Some(CommandId::StopTask), ""),
+                        ("Run Cargo check", Some(CommandId::RunCargoCheck), ""),
+                        ("Run Cargo test", Some(CommandId::RunCargoTest), ""),
+                        ("Run Cargo run", Some(CommandId::RunCargoRun), ""),
+                        ("Run current file", Some(CommandId::RunCurrentFile), ""),
                     ],
                 ),
                 (
                     "Mouse",
                     &[
-                        ("Place cursor", "Click"),
-                        ("Extend selection", "Shift+Click"),
-                        ("Select word", "Double-click"),
-                        ("Select line", "Triple-click"),
-                        ("Select range", "Drag"),
+                        ("Place cursor", None, "Click"),
+                        ("Extend selection", None, "Shift+Click"),
+                        ("Select word", None, "Double-click"),
+                        ("Select line", None, "Triple-click"),
+                        ("Select range", None, "Drag"),
                     ],
                 ),
             ],
         ];
-        let width = (ctx.content_rect().width() - 40.0).clamp(700.0, 920.0);
+        let row_height = 20.0;
+        let heading_height = 26.0;
+        let group_gap = 4.0;
+        let table_top = 70.0;
+        let footer_height = 34.0;
         let column_height = |column: &[ShortcutSection]| -> f32 {
             column
                 .iter()
-                .map(|(_, rows)| 28.0 + rows.len() as f32 * 22.0)
+                .map(|(_, rows)| heading_height + rows.len() as f32 * row_height + group_gap)
                 .sum::<f32>()
         };
         let body_height = COLUMNS
             .iter()
             .map(|column| column_height(column))
             .fold(0.0_f32, f32::max);
-        let height = 78.0 + body_height + 44.0;
+        let width = (ctx.content_rect().width() - 40.0).clamp(720.0, 940.0);
+        let height = table_top + body_height + footer_height;
+        let capture = self.shortcut_editor.capture;
+        let message = self.shortcut_editor.message.clone();
+        let keybindings = self.settings.keybindings.clone();
+        let has_overrides = !keybindings.is_empty();
         let mut close = false;
+        let mut reset_clicked = false;
+        let mut start_capture: Option<CommandId> = None;
         let (outside, ()) = dialog_frame(ctx, width, height, palette, |ui, rect| {
             let painter = ui.painter().with_clip_rect(rect);
             painter.text(
-                pos2(rect.left() + 26.0, rect.top() + 22.0),
+                pos2(rect.left() + 26.0, rect.top() + 16.0),
                 Align2::LEFT_TOP,
                 "Keyboard shortcuts",
                 crate::theme::medium(15.0),
                 palette.text,
             );
             painter.text(
-                pos2(rect.left() + 26.0, rect.top() + 47.0),
+                pos2(rect.left() + 26.0, rect.top() + 42.0),
                 Align2::LEFT_TOP,
-                "Everything you need to stay on the keyboard.",
+                "Click a shortcut to rebind it. Changes are saved immediately.",
                 sans(11.5),
                 palette.text_muted,
             );
             let close_rect = Rect::from_center_size(
-                pos2(rect.right() - 28.0, rect.top() + 30.0),
+                pos2(rect.right() - 28.0, rect.top() + 28.0),
                 vec2(28.0, 28.0),
             );
             if widgets::icon_button(
@@ -2177,10 +2331,32 @@ impl SnowApp {
             {
                 close = true;
             }
-            let column_gap = 18.0;
+            if has_overrides {
+                let reset_rect = Rect::from_min_size(
+                    pos2(
+                        close_rect.left() - 10.0 - 92.0,
+                        close_rect.center().y - 14.0,
+                    ),
+                    vec2(92.0, 28.0),
+                );
+                if widgets::button(
+                    ui,
+                    "shortcuts-reset",
+                    reset_rect,
+                    "Reset all",
+                    None,
+                    ButtonKind::Ghost,
+                    palette,
+                )
+                .clicked()
+                {
+                    reset_clicked = true;
+                }
+            }
+            let column_gap = 16.0;
             let column_width = (rect.width() - 52.0 - column_gap * 2.0) / 3.0;
             for (column_index, column) in COLUMNS.iter().enumerate() {
-                let mut y = rect.top() + 78.0;
+                let mut y = rect.top() + table_top;
                 let x = rect.left() + 26.0 + column_index as f32 * (column_width + column_gap);
                 let shortcut_right = x + column_width;
                 for (heading, rows) in column.iter() {
@@ -2191,38 +2367,185 @@ impl SnowApp {
                         palette.accent,
                         1.2,
                     );
-                    painter.galley(pos2(x, y + 6.0), head, Color32::PLACEHOLDER);
-                    y += 28.0;
-                    for (label, shortcut) in rows.iter() {
-                        let shortcut_text = super::encode_shortcut(shortcut);
-                        let key_galley =
-                            painter.layout_no_wrap(shortcut_text, mono(9.5), palette.text_faint);
+                    painter.galley(pos2(x, y + 4.0), head, Color32::PLACEHOLDER);
+                    y += heading_height;
+                    for (label, command, fixed) in rows.iter() {
+                        let hover_rect = Rect::from_min_size(
+                            pos2(x - 4.0, y - 1.0),
+                            vec2(column_width + 8.0, row_height),
+                        );
+                        let key_text = match command {
+                            Some(id) => {
+                                if capture == Some(*id) {
+                                    "Press keys…".to_owned()
+                                } else {
+                                    let effective =
+                                        commands::effective_shortcut_label(*id, &keybindings);
+                                    if effective.is_empty() {
+                                        "palette".to_owned()
+                                    } else {
+                                        effective
+                                    }
+                                }
+                            }
+                            None => (*fixed).to_owned(),
+                        };
+                        let mut hovered = false;
+                        if let Some(id) = command {
+                            let response = ui
+                                .interact(
+                                    hover_rect,
+                                    Id::new(("shortcut-row", id.config_key())),
+                                    Sense::click(),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Click to rebind");
+                            hovered = response.hovered();
+                            if response.clicked() {
+                                start_capture = Some(*id);
+                            }
+                            if hovered || capture == Some(*id) {
+                                ui.painter().rect_filled(
+                                    hover_rect,
+                                    CornerRadius::same(5),
+                                    if capture == Some(*id) {
+                                        palette.accent_soft
+                                    } else {
+                                        palette.hover
+                                    },
+                                );
+                            }
+                        }
+                        let key_color = if capture == *command {
+                            palette.accent
+                        } else {
+                            palette.text_faint
+                        };
+                        let key_galley = painter.layout_no_wrap(key_text, mono(9.5), key_color);
                         let key_w = key_galley.size().x;
                         let label_max = (shortcut_right - key_w - 10.0 - x).max(40.0);
                         let label_galley = widgets::truncated_galley(
                             ui.ctx(),
                             label,
-                            sans(11.5),
-                            palette.text_muted,
+                            sans(11.0),
+                            if hovered {
+                                palette.text
+                            } else {
+                                palette.text_muted
+                            },
                             label_max,
                         );
                         painter.galley(
-                            pos2(x, y + 11.0 - label_galley.size().y / 2.0),
+                            pos2(x, y + row_height / 2.0 - label_galley.size().y / 2.0),
                             label_galley,
                             Color32::PLACEHOLDER,
                         );
                         painter.galley(
-                            pos2(shortcut_right - key_w, y + 11.0 - key_galley.size().y / 2.0),
+                            pos2(
+                                shortcut_right - key_w,
+                                y + row_height / 2.0 - key_galley.size().y / 2.0,
+                            ),
                             key_galley,
                             Color32::PLACEHOLDER,
                         );
-                        y += 22.0;
+                        y += row_height;
                     }
-                    y += 6.0;
+                    y += group_gap;
                 }
             }
+            let footer = if let Some(id) = capture {
+                format!(
+                    "Press keys for “{}”  ·  Esc cancels",
+                    commands::command_label(id)
+                )
+            } else if let Some(status) = &message {
+                status.clone()
+            } else {
+                "Click any shortcut to rebind it  ·  Esc closes this sheet".to_owned()
+            };
+            let footer_color = if capture.is_some() {
+                palette.accent
+            } else if message.is_some() {
+                palette.text
+            } else {
+                palette.text_faint
+            };
+            painter.text(
+                pos2(rect.center().x, rect.bottom() - footer_height / 2.0),
+                Align2::CENTER_CENTER,
+                footer,
+                sans(10.5),
+                footer_color,
+            );
         });
-        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+
+        if reset_clicked {
+            self.settings.keybindings.clear();
+            self.persist_settings();
+            self.shortcut_editor = super::ShortcutEditorState {
+                capture: None,
+                message: Some("Shortcuts reset to defaults.".to_owned()),
+            };
+            self.dialog = Some(Dialog::Shortcuts);
+            return;
+        }
+        if let Some(command) = start_capture {
+            self.shortcut_editor.capture = Some(command);
+            self.shortcut_editor.message = None;
+            self.dialog = Some(Dialog::Shortcuts);
+            return;
+        }
+        let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+        if let Some(command) = self.shortcut_editor.capture {
+            if outside || close || escape {
+                self.shortcut_editor.capture = None;
+                self.shortcut_editor.message = Some("Rebind cancelled.".to_owned());
+                self.dialog = Some(Dialog::Shortcuts);
+                return;
+            }
+            let captured = ctx.input(|input| {
+                input.events.iter().find_map(|event| {
+                    if let Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = event
+                    {
+                        Some((*key, *modifiers))
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some((key, modifiers)) = captured {
+                if let Some(chord) = commands::chord_from_key(key, modifiers) {
+                    if let Some(conflict) =
+                        commands::shortcut_conflict(&self.settings.keybindings, command, &chord)
+                    {
+                        self.shortcut_editor.capture = None;
+                        self.shortcut_editor.message =
+                            Some(format!("{chord} is already used by {conflict}."));
+                    } else {
+                        self.settings
+                            .keybindings
+                            .insert(command.config_key().to_owned(), chord.clone());
+                        self.persist_settings();
+                        self.shortcut_editor.capture = None;
+                        self.shortcut_editor.message = Some(format!(
+                            "{} is now {chord}.",
+                            commands::command_label(command)
+                        ));
+                    }
+                } else {
+                    self.shortcut_editor.capture = None;
+                    self.shortcut_editor.message =
+                        Some("That key cannot be used for a shortcut.".to_owned());
+                }
+            }
+            self.dialog = Some(Dialog::Shortcuts);
+            return;
+        }
         if outside || escape || close {
             self.dismiss_dialog(ctx);
         } else {

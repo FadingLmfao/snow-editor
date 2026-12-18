@@ -279,6 +279,30 @@ impl SnowApp {
                 self.toggle_output();
                 continue;
             }
+            if token == "gitdemo" {
+                let root = self.workspace_root().map(Path::to_path_buf);
+                self.git.fixture_demo(root.as_deref());
+                self.active_activity = Activity::Git;
+                self.sidebar_visible = true;
+                continue;
+            }
+            if token == "gittree" {
+                let root = self.workspace_root().map(Path::to_path_buf);
+                self.git.fixture_demo(root.as_deref());
+                self.active_activity = Activity::Explorer;
+                self.sidebar_visible = true;
+                continue;
+            }
+            if token == "git" {
+                self.active_activity = Activity::Git;
+                self.sidebar_visible = true;
+                self.request_git_refresh();
+                continue;
+            }
+            if token == "revert" {
+                self.request_revert_active_file();
+                continue;
+            }
         }
     }
 }
