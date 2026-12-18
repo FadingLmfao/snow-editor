@@ -1,83 +1,201 @@
-# Snow Editor
+# Snow Editor ❄️
 
-**A lightweight, high-performance code editor built with Rust.**
+**A fast, lightweight code editor built with Rust.**
 
-Snow Editor is an open-source code editor developed as a passion project, with the ambition of providing a performant and modern alternative to Visual Studio Code.
+Snow Editor is an open-source desktop code editor designed to offer a clean, focused and performant alternative to traditional development environments.
 
-Built with Rust, the project focuses on efficiency, responsiveness and a streamlined development experience.
+Built from the ground up with Rust, Snow Editor puts performance and user experience first. It combines a custom-built editing experience with a carefully designed interface, without relying on Electron or a web-based runtime.
 
-Although developed for fun through vibe coding, Snow Editor aims to be a genuinely useful tool for everyday software development.
+Created as a passion project and vibe coded for fun, Snow Editor is an ongoing experiment in building a genuinely enjoyable coding environment.
 
-## Project Goals
+---
 
-- **Performance:** Prioritise responsiveness, efficient resource usage and fast startup times.
-- **Simplicity:** Provide a clean and intuitive editing experience without unnecessary complexity.
-- **Modern Development:** Support the tools and workflows developers rely on.
-- **Extensibility:** Build a foundation for future language support, integrations and customisation.
-- **Accessibility:** Keep the project open source and accessible to the wider developer community.
+## Screenshots
 
-## Technology
+Snow Editor features a minimal, floating-window design with two carefully designed themes.
 
-Snow Editor is primarily developed using **Rust**, with an emphasis on performance, reliability and maintainable code.
+| Nocturne (Dark) | Porcelain (Light) |
+|---|---|
+| ![Nocturne](docs/screenshots/welcome.png) | ![Porcelain](docs/screenshots/welcome-porcelain.png) |
 
-## Development Status
+### Inside the editor
 
-Snow Editor is currently in active development. Features, architecture and functionality may change as the project evolves.
+| Code Editor | Command Palette |
+|---|---|
+| ![Editor](docs/screenshots/editor.png) | ![Commands](docs/screenshots/command-palette.png) |
+
+| Project Search | Settings |
+|---|---|
+| ![Search](docs/screenshots/project-search.png) | ![Settings](docs/screenshots/settings.png) |
+
+---
+
+## Features
+
+Snow Editor already includes a range of tools for everyday development.
+
+**Code Editing**
+- Syntax highlighting across 13 language groups.
+- Undo and redo with intelligent grouping.
+- Automatic indentation and bracket closing.
+- Find and replace.
+- Line duplication and movement.
+- Line numbers and bracket highlighting.
+
+**Workspace Management**
+- Built-in file explorer.
+- Multiple open documents.
+- Quick file search with `Ctrl + P`.
+- Project-wide search with regular expression support.
+- Create, rename and delete files and folders.
+- Automatic workspace restoration.
+
+**Developer Tools**
+- Command palette for quick access to editor actions.
+- Go to Symbol for supported languages.
+- Built-in task runner for Cargo and supported scripts.
+- Live command output.
+- Customisable keyboard shortcuts.
+
+**Personalisation**
+- Nocturne dark theme.
+- Porcelain light theme.
+- Adjustable editor font size.
+- Configurable indentation.
+- Custom SVG icon system.
+
+---
+
+## Design Philosophy
+
+Snow Editor takes a different approach to the traditional IDE layout.
+
+Rather than filling the screen with toolbars, panels and tabs, the interface uses a floating layout designed to keep attention on the code.
+
+The goal is to create an environment that feels modern, comfortable and uncluttered without sacrificing useful functionality.
+
+Two carefully developed themes provide different visual experiences:
+
+- **Nocturne** – A warm, dark graphite interface with subtle ember accents.
+- **Porcelain** – A light, paper-inspired interface with softer tones and warm accents.
+
+---
+
+## Supported Languages
+
+Snow Editor currently provides syntax highlighting for:
+
+- Rust
+- JavaScript
+- TypeScript
+- Python
+- Java
+- C / C++
+- C#
+- Go
+- Kotlin
+- Swift
+- Zig
+- HTML
+- CSS
+- JSON
+- Markdown
+- TOML
+- YAML
+- Shell
+
+Additional language support may be introduced as development continues.
+
+---
+
+## Getting Started
+
+### Requirements
+
+- Windows 11 (primary development and tested platform).
+- Rust 1.93 or newer.
+- Cargo.
+
+Linux and macOS have fallback support but have not yet been fully tested.
+
+### Running Snow Editor
+
+Clone the repository:
+
+```bash
+git clone https://github.com/FadingLmfao/SnowEditor.git
+cd SnowEditor
+```
+
+Run the editor:
+
+```bash
+cargo run --release
+```
+
+To open the included example project:
+
+```bash
+cargo run --release -- samples/atlas
+```
+
+To build the release executable:
+
+```bash
+cargo build --release
+```
+
+The compiled executable will be available in `target/release/`.
+
+---
+
+## Current Development Status
+
+Snow Editor is an early-stage project and is actively being developed.
+
+The core editing experience, workspace management, search, themes and developer tools are already implemented.
+
+However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
+
+### Not Yet Implemented
+
+Some larger features are still planned for the future:
+
+- Extension system.
+- Language Server Protocol (LSP) support.
+- Intelligent code completion.
+- Integrated terminal.
+- Debugger integration.
+- Code formatting and linting integrations.
+- Git integration.
+- Multi-cursor editing.
+
+These are potential areas of future development rather than promises of specific release dates.
+
+---
 
 ## Contributing
 
-Contributions, suggestions and feedback are welcome.
+Snow Editor is open source, and contributions are welcome.
 
-If you're interested in helping improve Snow Editor, feel free to open an issue or submit a pull request.
+Whether it's fixing bugs, suggesting improvements, improving documentation or contributing new features, community involvement is appreciated.
+
+Feel free to open an issue or submit a pull request.
+
+---
 
 ## License
 
-Snow Editor is distributed under the [MIT License](LICENSE).
+Snow Editor is distributed under the **MIT License**.
+
+See [LICENSE](LICENSE) for details.
 
 ---
 
 <p align="center">
-  <strong>Snow Editor</strong><br/>
-  A better foundation for your coding experience.
-</p># Snow Editor
-
-**A lightweight, high-performance code editor built with Rust.**
-
-Snow Editor is an open-source code editor developed as a passion project, with the ambition of providing a performant and modern alternative to Visual Studio Code.
-
-Built with Rust, the project focuses on efficiency, responsiveness and a streamlined development experience.
-
-Although developed for fun through vibe coding, Snow Editor aims to be a genuinely useful tool for everyday software development.
-
-## Project Goals
-
-- **Performance:** Prioritise responsiveness, efficient resource usage and fast startup times.
-- **Simplicity:** Provide a clean and intuitive editing experience without unnecessary complexity.
-- **Modern Development:** Support the tools and workflows developers rely on.
-- **Extensibility:** Build a foundation for future language support, integrations and customisation.
-- **Accessibility:** Keep the project open source and accessible to the wider developer community.
-
-## Technology
-
-Snow Editor is primarily developed using **Rust**, with an emphasis on performance, reliability and maintainable code.
-
-## Development Status
-
-Snow Editor is currently in active development. Features, architecture and functionality may change as the project evolves.
-
-## Contributing
-
-Contributions, suggestions and feedback are welcome.
-
-If you're interested in helping improve Snow Editor, feel free to open an issue or submit a pull request.
-
-## License
-
-Snow Editor is distributed under the [MIT License](LICENSE).
-
----
-
-<p align="center">
-  <strong>Snow Editor</strong><br/>
-  A better foundation for your coding experience.
+  <strong>Snow Editor</strong>
+  <br/>
+  A quieter, faster way to code.
+  <br/><br/>
+  <sub>Open source · Built with Rust · Made with care ❄️</sub>
 </p>
