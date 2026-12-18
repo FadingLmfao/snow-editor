@@ -21,9 +21,9 @@ use super::{
     BracketCache, EDITOR_HEADER_HEIGHT, PANEL_RADIUS, SnowApp, StatusKind, TAB_STRIP_HEIGHT, Tab,
 };
 use crate::editor::{LineEnding, LiteralMatch, Motion, Position, search};
-use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::{Highlighter, Language, LineState, TokenKind};
-use crate::theme::{Palette, medium, mono, sans, syntax_color, with_alpha};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, medium, mono, sans, syntax_color, with_alpha};
 
 // -------------------------------------------------------------------------
 // Caches and find state
@@ -1500,7 +1500,7 @@ impl SnowApp {
                         query_surface,
                         &mut tab.find.query,
                         "Find in file",
-                        crate::theme::sans(12.5),
+                        crate::ui::theme::sans(12.5),
                         32.0,
                         palette_ref,
                     );
@@ -1565,7 +1565,7 @@ impl SnowApp {
                     } else {
                         palette_ref.text_muted
                     };
-                    let summary_font = crate::theme::mono(10.5);
+                    let summary_font = crate::ui::theme::mono(10.5);
                     let summary_galley =
                         painter.layout_no_wrap(summary, summary_font, summary_color);
                     painter.galley(
@@ -1628,7 +1628,7 @@ impl SnowApp {
                             replace_surface,
                             &mut tab.find.replacement,
                             "Replace with",
-                            crate::theme::sans(12.5),
+                            crate::ui::theme::sans(12.5),
                             32.0,
                             palette_ref,
                         );

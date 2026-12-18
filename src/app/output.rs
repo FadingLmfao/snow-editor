@@ -17,10 +17,10 @@ use eframe::egui::{
 use super::palette::PaletteMode;
 use super::widgets;
 use super::{SnowApp, StatusKind};
-use crate::icons::{Icon, IconStyle, paint_icon};
-use crate::task::{self, OutputStream, RunningTask, TaskEvent, TaskKind, TaskSpec};
-use crate::tasks_config;
-use crate::theme::{Palette, medium, mono, sans};
+use crate::tasks::config;
+use crate::tasks::{self, OutputStream, RunningTask, TaskEvent, TaskKind, TaskSpec};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, medium, mono, sans};
 
 const MAX_OUTPUT_LINES: usize = 5000;
 const OUTPUT_ROW_HEIGHT: f32 = 17.0;
@@ -183,7 +183,7 @@ impl TaskPanel {
             args,
             cwd: std::env::current_dir().unwrap_or_else(|_| ".".into()),
         };
-        match task::spawn(&spec) {
+        match tasks::spawn(&spec) {
             Ok(running) => self.attach(running),
             Err(message) => self.fail(message),
         }
@@ -245,7 +245,7 @@ impl SnowApp {
     }
 
     fn start_task_spec(&mut self, spec: TaskSpec) {
-        match task::spawn(&spec) {
+        match tasks::spawn(&spec) {
             Ok(running) => self.task.attach(running),
             Err(message) => {
                 self.task.fail(message.clone());
@@ -259,7 +259,7 @@ impl SnowApp {
         let active_file = self
             .active_tab_ref()
             .and_then(|tab| tab.doc.path().map(Path::to_path_buf));
-        match task::resolve_task(kind, workspace_root.as_deref(), active_file.as_deref()) {
+        match tasks::resolve_task(kind, workspace_root.as_deref(), active_file.as_deref()) {
             Ok(spec) => self.start_task_spec(spec),
             Err(message) => {
                 self.task.fail(message);
@@ -272,7 +272,7 @@ impl SnowApp {
         let active_file = self
             .active_tab_ref()
             .and_then(|tab| tab.doc.path().map(Path::to_path_buf));
-        match task::default_task(workspace_root.as_deref(), active_file.as_deref()) {
+        match tasks::default_task(workspace_root.as_deref(), active_file.as_deref()) {
             Ok(spec) => self.start_task_spec(spec),
             Err(message) => {
                 self.task.fail(message);
@@ -299,7 +299,7 @@ impl SnowApp {
                 .fail("Open a folder to run workspace tasks.".to_owned());
             return;
         };
-        match tasks_config::resolve(&definition, &root) {
+        match config::resolve(&definition, &root) {
             Ok(spec) => self.start_task_spec(spec),
             Err(message) => {
                 self.task.fail(message.clone());
@@ -354,7 +354,7 @@ impl SnowApp {
                     .and_then(|path| path.parent().map(Path::to_path_buf))
             })
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        match task::shell_spec(&command, cwd) {
+        match tasks::shell_spec(&command, cwd) {
             Ok(spec) => {
                 self.task.record_history(&command);
                 self.task.console_input.clear();

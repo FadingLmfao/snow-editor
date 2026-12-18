@@ -5,13 +5,15 @@
 //! defaults and reports a warning instead of preventing the editor from
 //! starting — while every value is validated and clamped after deserialization.
 
+pub mod drafts;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::theme::ThemeKind;
+use crate::ui::theme::ThemeKind;
 
 pub const MAX_RECENT_FOLDERS: usize = 8;
 pub const MAX_SESSION_FILES: usize = 24;

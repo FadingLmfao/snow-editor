@@ -12,9 +12,9 @@ use eframe::egui::{
     Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 
-use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::Language;
-use crate::theme::{Palette, medium, with_alpha};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, medium, with_alpha};
 
 /// Stable widget ids shared with the focus-clearing helper.
 pub const PALETTE_INPUT_ID: &str = "snow-palette-input";
@@ -459,7 +459,7 @@ pub fn paint_file_badge(painter: &Painter, rect: Rect, language: Language, palet
     let accent = language_accent(palette, language);
     painter.rect_filled(rect, CornerRadius::same(4), with_alpha(accent, 0.16));
     let abbreviation = language_abbreviation(language);
-    let font = crate::theme::mono((rect.height() * 0.52).clamp(7.0, 9.5));
+    let font = crate::ui::theme::mono((rect.height() * 0.52).clamp(7.0, 9.5));
     let galley = painter.layout_no_wrap(abbreviation.to_owned(), font, accent);
     painter.galley(
         pos2(

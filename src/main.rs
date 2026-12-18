@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use snow_editor::app::{Launch, SnowApp};
-use snow_editor::app_icon;
+use snow_editor::ui::app_icon;
 
 fn main() {
     match parse_args(std::env::args_os().skip(1)) {

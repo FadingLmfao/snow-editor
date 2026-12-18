@@ -230,6 +230,32 @@ The compiled executable will be available in `target/release/`.
 
 ---
 
+## Project Structure
+
+The `src/` folder is organised by domain rather than as flat files:
+
+```text
+src/
+  main.rs         Native window setup and CLI argument parsing
+  lib.rs          Library root and public module declarations
+  app/            Egui UI shell: chrome, explorer, editor view, palette, dialogs,
+                  panels, commands, widgets and fixtures
+  editor/         Text buffer, document model, undo/redo and in-file search
+  git/            Git status/stage/commit backend and unified diff parser
+  tasks/          Task runner/console shell execution and tasks.json loader
+  workspace/      Workspace scanning, project search/replace, file operations
+                  and file/tree watchers
+  config/         Settings persistence, recent files/session and draft recovery
+  syntax/         Syntax highlighter and Go-to-Symbol extraction
+  ui/             Theme palette, SVG icon engine, app icon, native dialogs
+assets/icons/     Editable SVG icon set (43 files)
+docs/screenshots/ README screenshots
+examples/         Micro-benchmark example
+samples/atlas/    Demo Rust workspace including tasks.json
+```
+
+---
+
 ## Current Development Status
 
 Snow Editor is an early-stage project and is actively being developed.

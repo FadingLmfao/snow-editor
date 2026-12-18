@@ -39,6 +39,8 @@
 //! * YAML block-scalar bodies (`|` / `>`) are tokenized as ordinary YAML lines
 //!   rather than being forced to plain text.
 
+pub mod symbols;
+
 use std::path::Path;
 
 // ---------------------------------------------------------------------------

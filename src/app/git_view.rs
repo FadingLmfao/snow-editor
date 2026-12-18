@@ -14,8 +14,8 @@ use super::palette::Dialog;
 use super::widgets::{self, ButtonKind};
 use super::{SnowApp, StatusKind, ToastKind};
 use crate::git::{self, GitStatus, status_label};
-use crate::icons::{Icon, IconStyle, paint_icon};
-use crate::theme::{Palette, medium, mono, sans, with_alpha};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, medium, mono, sans, with_alpha};
 
 struct GitJob {
     rx: Receiver<Result<GitStatus, String>>,

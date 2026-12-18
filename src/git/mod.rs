@@ -5,6 +5,8 @@
 //! and a real `git init` integration test is skipped automatically when Git is
 //! not installed.
 
+pub mod diff;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

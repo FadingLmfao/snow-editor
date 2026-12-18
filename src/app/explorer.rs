@@ -20,9 +20,9 @@ use super::{
     Activity, PANEL_RADIUS, SnowApp, StatusKind, ToastKind, displayable_path, encode_shortcut,
 };
 use crate::editor::Position;
-use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::Language;
-use crate::theme::{Palette, ThemeKind, medium, mono, sans, with_alpha};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, ThemeKind, medium, mono, sans, with_alpha};
 use crate::workspace::{
     ReplaceReport, SearchError, SearchOptions, SearchResult, WorkspaceIndex, replace_workspace,
     search_workspace,

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::task::{self, TaskKind, TaskSpec};
+use crate::tasks::{self, TaskKind, TaskSpec};
 use crate::workspace;
 
 pub const MAX_TASKS: usize = 64;
@@ -219,7 +219,7 @@ pub fn resolve(definition: &TaskDefinition, workspace_root: &Path) -> Result<Tas
         None => root,
     };
     if definition.args.is_empty() {
-        let mut spec = task::shell_spec(&definition.command, cwd)?;
+        let mut spec = tasks::shell_spec(&definition.command, cwd)?;
         spec.label = definition.label.clone();
         Ok(spec)
     } else {

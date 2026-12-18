@@ -1,6 +1,6 @@
 //! Unified Git diff overlay.
 //!
-//! Diffs are fetched with the `git diff` CLI, parsed by [`crate::diff`] and
+//! Diffs are fetched with the `git diff` CLI, parsed by [`crate::git::diff`] and
 //! shown in a centered, scrollable overlay with old/new line numbers and
 //! coloured added/removed rows. The overlay is read-only and closes with Esc,
 //! the close button or a click on the backdrop.
@@ -14,9 +14,9 @@ use eframe::egui::{
 
 use super::widgets;
 use super::{SnowApp, StatusKind, ToastKind};
-use crate::diff::{DiffLineKind, FileDiff, parse_unified_diff};
-use crate::icons::{Icon, IconStyle, paint_icon};
-use crate::theme::{mono, sans, with_alpha};
+use crate::git::diff::{DiffLineKind, FileDiff, parse_unified_diff};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{mono, sans, with_alpha};
 
 pub(super) struct DiffView {
     title: String,
@@ -151,7 +151,7 @@ new file mode 100644
                 let title_galley = widgets::truncated_galley(
                     ctx,
                     &view.title,
-                    crate::theme::medium(12.5),
+                    crate::ui::theme::medium(12.5),
                     palette.text,
                     (header.width() - 280.0).max(120.0),
                 );

@@ -15,7 +15,7 @@ use eframe::egui::{ColorImage, Context, Event, UserData, ViewportCommand, vec2};
 use super::palette::{Dialog, PaletteMode};
 use super::{Activity, PendingClose, SnowApp, WorkspaceState, displayable_path};
 use crate::editor::Position;
-use crate::theme::ThemeKind;
+use crate::ui::theme::ThemeKind;
 use crate::workspace;
 
 pub(super) struct FixtureScreenshot {

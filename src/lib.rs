@@ -2,20 +2,15 @@
 //!
 //! The binary in `main.rs` is a thin launcher around the modules defined here so
 //! that every piece of editor logic can be tested without opening a window.
+//!
+//! Modules are grouped by domain: `app` (UI shell), `editor`, `git`, `tasks`,
+//! `workspace`, `config`, `syntax` and `ui`.
 
 pub mod app;
-pub mod app_icon;
 pub mod config;
-pub mod diff;
-pub mod drafts;
 pub mod editor;
 pub mod git;
-pub mod icons;
-pub mod platform;
-pub mod symbols;
 pub mod syntax;
-pub mod task;
-pub mod tasks_config;
-pub mod theme;
-pub mod watch;
+pub mod tasks;
+pub mod ui;
 pub mod workspace;

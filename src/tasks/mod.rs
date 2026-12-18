@@ -5,6 +5,8 @@
 //! wrapper. Processes run without a console window on Windows and are killed
 //! when stopped or when their [`RunningTask`] is dropped.
 
+pub mod config;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

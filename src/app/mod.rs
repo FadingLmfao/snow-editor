@@ -28,13 +28,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Context, Frame, Rect, ViewportCommand};
 
+use crate::config::drafts;
 use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE, Settings};
-use crate::drafts;
 use crate::editor::{Document, Position};
 use crate::syntax::{Highlighter, Language};
-use crate::tasks_config::{self, TaskConfig};
-use crate::theme::{Palette, ThemeKind, apply_theme, install_fonts};
-use crate::watch::{self, FileStamp, WatchAction};
+use crate::tasks::config::{self, TaskConfig};
+use crate::ui::theme::{Palette, ThemeKind, apply_theme, install_fonts};
+use crate::workspace::watch::{self, FileStamp, WatchAction};
 use crate::workspace::{self, WorkspaceError, WorkspaceIndex};
 
 use commands::CommandId;
@@ -737,7 +737,7 @@ impl SnowApp {
     /// Load workspace task definitions from `tasks.json` (or `.snow/tasks.json`).
     pub(super) fn reload_workspace_tasks(&mut self) {
         self.task_config = match self.workspace_root() {
-            Some(root) => tasks_config::load(root),
+            Some(root) => config::load(root),
             None => TaskConfig::default(),
         };
     }
@@ -1414,7 +1414,7 @@ impl SnowApp {
             return SaveOutcome::Cancelled;
         }
 
-        match crate::platform::pick_save_path(&suggested, start.as_deref()) {
+        match crate::ui::platform::pick_save_path(&suggested, start.as_deref()) {
             Some(path) => self.save_tab_as_path(index, &path),
             None => SaveOutcome::Cancelled,
         }
@@ -1681,10 +1681,10 @@ impl SnowApp {
                 }
             }
             CommandId::RunDefaultTask => self.run_default_task(),
-            CommandId::RunCargoCheck => self.run_task(crate::task::TaskKind::CargoCheck),
-            CommandId::RunCargoTest => self.run_task(crate::task::TaskKind::CargoTest),
-            CommandId::RunCargoRun => self.run_task(crate::task::TaskKind::CargoRun),
-            CommandId::RunCurrentFile => self.run_task(crate::task::TaskKind::CurrentFile),
+            CommandId::RunCargoCheck => self.run_task(crate::tasks::TaskKind::CargoCheck),
+            CommandId::RunCargoTest => self.run_task(crate::tasks::TaskKind::CargoTest),
+            CommandId::RunCargoRun => self.run_task(crate::tasks::TaskKind::CargoRun),
+            CommandId::RunCurrentFile => self.run_task(crate::tasks::TaskKind::CurrentFile),
             CommandId::RunWorkspaceTask => {
                 self.open_workspace_task_picker();
             }
@@ -1766,7 +1766,7 @@ impl SnowApp {
                 .map(displayable_path)
         });
         if cfg!(windows) {
-            if let Some(path) = crate::platform::pick_file(start.as_deref()) {
+            if let Some(path) = crate::ui::platform::pick_file(start.as_deref()) {
                 self.open_file(&path);
             }
         } else {
@@ -1784,7 +1784,7 @@ impl SnowApp {
     pub(super) fn open_folder_dialog(&mut self, _ctx: &Context) {
         let start = self.workspace_root().map(displayable_path);
         if cfg!(windows) {
-            if let Some(path) = crate::platform::pick_folder(start.as_deref()) {
+            if let Some(path) = crate::ui::platform::pick_folder(start.as_deref()) {
                 self.start_open_folder(path);
             }
         } else {

@@ -15,9 +15,9 @@ use super::{
     CONTENT_MARGIN, PANEL_GAP, SIDEBAR_WIDTH, SnowApp, StatusKind, TITLEBAR_HEIGHT, ToastKind,
     displayable_path, encode_shortcut,
 };
-use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::{Highlighter, Language, LineState, TokenKind};
-use crate::theme::{Palette, ThemeKind, display, medium, mono, sans, syntax_color, with_alpha};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, ThemeKind, display, medium, mono, sans, syntax_color, with_alpha};
 
 impl SnowApp {
     // ---------------------------------------------------------------------

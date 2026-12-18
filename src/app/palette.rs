@@ -14,9 +14,9 @@ use super::widgets::{self, ButtonKind, DIALOG_INPUT_ID, PALETTE_INPUT_ID};
 use super::{
     PendingClose, SaveOutcome, SnowApp, TITLEBAR_HEIGHT, WorkspaceState, displayable_path,
 };
-use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::syntax::Language;
-use crate::theme::{Palette, mono, sans};
+use crate::ui::icons::{Icon, IconStyle, paint_icon};
+use crate::ui::theme::{Palette, mono, sans};
 use crate::workspace::fuzzy_match;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +49,7 @@ enum PaletteEntry {
     },
     Symbol {
         name: String,
-        kind: crate::symbols::SymbolKind,
+        kind: crate::syntax::symbols::SymbolKind,
         line: usize,
         column: usize,
         score: i32,
@@ -101,7 +101,7 @@ impl PaletteState {
         tabs: &[super::Tab],
         active_tab: Option<usize>,
         generation: u64,
-        task_config: &crate::tasks_config::TaskConfig,
+        task_config: &crate::tasks::config::TaskConfig,
     ) {
         let effective_mode = self.effective_mode();
         let open_tabs: Vec<PathBuf> = tabs
@@ -209,7 +209,7 @@ fn build_command_entries(query: &str) -> Vec<PaletteEntry> {
 
 fn build_task_entries(
     query: &str,
-    task_config: &crate::tasks_config::TaskConfig,
+    task_config: &crate::tasks::config::TaskConfig,
 ) -> Vec<PaletteEntry> {
     let trimmed = query.trim();
     let lowercase_query = trimmed.to_lowercase();
@@ -332,7 +332,7 @@ fn build_file_entries(
 }
 
 fn build_symbol_entries(query: &str, language: Language, text: &str) -> Vec<PaletteEntry> {
-    use crate::symbols::symbols_for;
+    use crate::syntax::symbols::symbols_for;
     let symbols = symbols_for(language, text);
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -1021,7 +1021,7 @@ impl SnowApp {
                 let tracked = widgets::tracked_galley(
                     ui.ctx(),
                     mode_label,
-                    crate::theme::medium(9.0),
+                    crate::ui::theme::medium(9.0),
                     palette.text_faint,
                     1.25,
                 );
@@ -1342,7 +1342,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 22.0),
                 Align2::LEFT_TOP,
                 "Save changes?",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let message = format!("“{name}” has unsaved changes. Save them before closing?");
@@ -1518,7 +1518,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 if is_dir { "New Folder" } else { "New File" },
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let location_galley = widgets::truncated_galley(
@@ -1668,7 +1668,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 "Rename",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let subtitle = widgets::truncated_galley(
@@ -1814,7 +1814,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 format!("Delete “{name}”?"),
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let message = if is_dir {
@@ -1932,7 +1932,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 format!("Revert “{name}” from disk?"),
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let message_galley = painter.layout(
@@ -2056,7 +2056,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 "Commit staged changes",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let summary = format!(
@@ -2204,7 +2204,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 "Replace across files?",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             let heading = format!(
@@ -2358,7 +2358,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 "Go to Line",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             painter.text(
@@ -2512,7 +2512,7 @@ impl SnowApp {
                 pos2(rect.left() + 24.0, rect.top() + 20.0),
                 Align2::LEFT_TOP,
                 title,
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             painter.text(
@@ -2806,7 +2806,7 @@ impl SnowApp {
                 pos2(rect.left() + 26.0, rect.top() + 16.0),
                 Align2::LEFT_TOP,
                 "Keyboard shortcuts",
-                crate::theme::medium(15.0),
+                crate::ui::theme::medium(15.0),
                 palette.text,
             );
             painter.text(
@@ -2865,7 +2865,7 @@ impl SnowApp {
                     let head = widgets::tracked_galley(
                         ui.ctx(),
                         heading,
-                        crate::theme::medium(9.0),
+                        crate::ui::theme::medium(9.0),
                         palette.accent,
                         1.2,
                     );
@@ -3108,7 +3108,7 @@ fn dialog_frame<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeKind;
+    use crate::ui::theme::ThemeKind;
 
     #[test]
     fn palette_effective_mode_switches_on_leading_chevron() {
@@ -3142,7 +3142,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(name, "Engine");
-                assert_eq!(*kind, crate::symbols::SymbolKind::Struct);
+                assert_eq!(*kind, crate::syntax::symbols::SymbolKind::Struct);
                 assert_eq!(*line, 2);
                 assert_eq!(*column, 11);
             }
@@ -3204,7 +3204,7 @@ mod tests {
 
     #[test]
     fn task_entries_filter_by_label_and_command() {
-        use crate::tasks_config::{TaskConfig, TaskDefinition};
+        use crate::tasks::config::{TaskConfig, TaskDefinition};
         let config = TaskConfig {
             source: None,
             error: None,

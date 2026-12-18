@@ -18,6 +18,8 @@
 //! contains files that were also listed in some directory's children, so the tree and
 //! the search index never disagree about which files exist.
 
+pub mod watch;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
