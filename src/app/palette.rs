@@ -24,6 +24,7 @@ pub(super) enum PaletteMode {
     Files,
     Commands,
     Symbols,
+    Tasks,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -51,6 +52,13 @@ enum PaletteEntry {
         kind: crate::symbols::SymbolKind,
         line: usize,
         column: usize,
+        score: i32,
+        indices: Vec<usize>,
+    },
+    Task {
+        index: usize,
+        label: String,
+        command: String,
         score: i32,
         indices: Vec<usize>,
     },
@@ -93,6 +101,7 @@ impl PaletteState {
         tabs: &[super::Tab],
         active_tab: Option<usize>,
         generation: u64,
+        task_config: &crate::tasks_config::TaskConfig,
     ) {
         let effective_mode = self.effective_mode();
         let open_tabs: Vec<PathBuf> = tabs
@@ -128,6 +137,7 @@ impl PaletteState {
                 .and_then(|index| tabs.get(index))
                 .map(|tab| build_symbol_entries(raw_query, tab.language, tab.doc.text()))
                 .unwrap_or_default(),
+            PaletteMode::Tasks => build_task_entries(raw_query, task_config),
         };
         self.entries = entries;
         if query_changed || self.entries.is_empty() {
@@ -187,7 +197,63 @@ fn build_command_entries(query: &str) -> Vec<PaletteEntry> {
             PaletteEntry::Command {
                 definition, score, ..
             } => (-*score, definition.label),
-            PaletteEntry::File { .. } | PaletteEntry::Symbol { .. } => (0, ""),
+            PaletteEntry::File { .. } | PaletteEntry::Symbol { .. } | PaletteEntry::Task { .. } => {
+                (0, "")
+            }
+        };
+        key(left).cmp(&key(right))
+    });
+    scored.truncate(60);
+    scored
+}
+
+fn build_task_entries(
+    query: &str,
+    task_config: &crate::tasks_config::TaskConfig,
+) -> Vec<PaletteEntry> {
+    let trimmed = query.trim();
+    let lowercase_query = trimmed.to_lowercase();
+    let mut scored: Vec<PaletteEntry> = Vec::new();
+    for (index, definition) in task_config.tasks.iter().enumerate() {
+        let command = definition.command_line();
+        if trimmed.is_empty() {
+            scored.push(PaletteEntry::Task {
+                index,
+                label: definition.label.clone(),
+                command,
+                score: 0,
+                indices: Vec::new(),
+            });
+        } else if let Some(found) = fuzzy_match(trimmed, &definition.label) {
+            scored.push(PaletteEntry::Task {
+                index,
+                label: definition.label.clone(),
+                command,
+                score: found.score + 20,
+                indices: found.indices,
+            });
+        } else if definition.label.to_lowercase().contains(&lowercase_query) {
+            scored.push(PaletteEntry::Task {
+                index,
+                label: definition.label.clone(),
+                command,
+                score: 10,
+                indices: Vec::new(),
+            });
+        } else if command.to_lowercase().contains(&lowercase_query) {
+            scored.push(PaletteEntry::Task {
+                index,
+                label: definition.label.clone(),
+                command,
+                score: 5,
+                indices: Vec::new(),
+            });
+        }
+    }
+    scored.sort_by(|left, right| {
+        let key = |entry: &PaletteEntry| match entry {
+            PaletteEntry::Task { index, score, .. } => (-*score, *index),
+            _ => (0, 0),
         };
         key(left).cmp(&key(right))
     });
@@ -350,6 +416,7 @@ fn command_icon(definition: &CommandDef) -> Icon {
         DuplicateLine => Icon::Copy,
         GoToSymbol => Icon::Symbol,
         RunDefaultTask | RunCargoCheck | RunCargoTest | RunCargoRun | RunCurrentFile => Icon::Play,
+        RunWorkspaceTask => Icon::Play,
         StopTask => Icon::Square,
         ToggleOutput => Icon::Terminal,
         OpenConsole => Icon::Terminal,
@@ -442,6 +509,7 @@ impl SnowApp {
             &self.tabs,
             self.active_tab,
             self.workspace_generation,
+            &self.task_config,
         );
         let screen = ctx.content_rect();
         let width = 660.0_f32.min(screen.width() - 32.0);
@@ -502,6 +570,7 @@ impl SnowApp {
                         PaletteMode::Commands => Icon::Snowflake,
                         PaletteMode::Files => Icon::Search,
                         PaletteMode::Symbols => Icon::Symbol,
+                        PaletteMode::Tasks => Icon::Play,
                     },
                     IconStyle::new(palette.accent).stroke(1.5),
                 );
@@ -520,6 +589,7 @@ impl SnowApp {
                     PaletteMode::Commands => "Type a command…",
                     PaletteMode::Files => "Search files by name…",
                     PaletteMode::Symbols => "Jump to a symbol in this file…",
+                    PaletteMode::Tasks => "Run a workspace task…",
                 };
                 let hint_text = egui::RichText::new(hint)
                     .font(sans(15.0))
@@ -547,6 +617,7 @@ impl SnowApp {
                         &self.tabs,
                         self.active_tab,
                         self.workspace_generation,
+                        &self.task_config,
                     );
                 }
 
@@ -560,24 +631,36 @@ impl SnowApp {
                 };
                 let mut hovered_index: Option<usize> = None;
                 if state.entries.is_empty() {
-                    let message = match state.effective_mode() {
+                    let message: String = match state.effective_mode() {
                         PaletteMode::Files => {
                             if self.workspace.is_none() {
-                                "Open a folder to search files."
+                                "Open a folder to search files.".to_owned()
                             } else if state.query.trim().is_empty() {
-                                "Start typing to find a file."
+                                "Start typing to find a file.".to_owned()
                             } else {
-                                "No files match that search."
+                                "No files match that search.".to_owned()
                             }
                         }
-                        PaletteMode::Commands => "No commands match that search.",
+                        PaletteMode::Commands => "No commands match that search.".to_owned(),
                         PaletteMode::Symbols => {
                             if self.active_tab.is_none() {
-                                "Open a file to jump to a symbol."
+                                "Open a file to jump to a symbol.".to_owned()
                             } else if state.query.trim().is_empty() {
-                                "This file type has no symbols to list."
+                                "This file type has no symbols to list.".to_owned()
                             } else {
-                                "No symbols match that search."
+                                "No symbols match that search.".to_owned()
+                            }
+                        }
+                        PaletteMode::Tasks => {
+                            if self.workspace.is_none() {
+                                "Open a folder to load tasks.json.".to_owned()
+                            } else if let Some(error) = &self.task_config.error {
+                                error.clone()
+                            } else if state.query.trim().is_empty() {
+                                "No tasks configured. Add tasks.json to the workspace root."
+                                    .to_owned()
+                            } else {
+                                format!("No tasks match \"{}\".", state.query.trim())
                             }
                         }
                     };
@@ -843,6 +926,69 @@ impl SnowApp {
                                     Color32::PLACEHOLDER,
                                 );
                             }
+                            PaletteEntry::Task {
+                                label,
+                                command,
+                                indices,
+                                ..
+                            } => {
+                                let icon_box =
+                                    Rect::from_center_size(icon_center, vec2(26.0, 26.0));
+                                painter.rect_filled(
+                                    icon_box,
+                                    CornerRadius::same(6),
+                                    if selected {
+                                        palette.overlay
+                                    } else {
+                                        palette.raised
+                                    },
+                                );
+                                paint_icon(
+                                    &painter,
+                                    Rect::from_center_size(icon_center, Vec2::splat(15.0)),
+                                    Icon::Play,
+                                    IconStyle::new(if selected {
+                                        palette.accent
+                                    } else {
+                                        palette.text_muted
+                                    })
+                                    .stroke(1.45),
+                                );
+                                let command_galley = widgets::truncated_galley(
+                                    ui.ctx(),
+                                    command,
+                                    mono(10.0),
+                                    palette.text_faint,
+                                    230.0,
+                                );
+                                let command_x = row_rect.right() - 14.0 - command_galley.size().x;
+                                painter.galley(
+                                    pos2(
+                                        command_x,
+                                        row_rect.center().y - command_galley.size().y / 2.0,
+                                    ),
+                                    command_galley,
+                                    Color32::PLACEHOLDER,
+                                );
+                                let label_x = row_rect.left() + 46.0;
+                                let label_max = (command_x - 14.0 - label_x).max(40.0);
+                                let job = highlighted_label_job(
+                                    label,
+                                    indices,
+                                    palette.text,
+                                    palette.accent,
+                                    0,
+                                    palette.text_faint,
+                                    sans(13.0),
+                                    label_max,
+                                );
+                                let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+                                painter.galley(
+                                    pos2(label_x, row_rect.center().y - galley.size().y / 2.0),
+                                    galley,
+                                    Color32::PLACEHOLDER,
+                                );
+                            }
                         }
                         if response.clicked() {
                             chosen = Some(entry_index);
@@ -869,6 +1015,7 @@ impl SnowApp {
                     PaletteMode::Commands => "COMMAND PALETTE",
                     PaletteMode::Files => "GO TO FILE",
                     PaletteMode::Symbols => "GO TO SYMBOL",
+                    PaletteMode::Tasks => "RUN WORKSPACE TASK",
                 };
                 let tracked = widgets::tracked_galley(
                     ui.ctx(),
@@ -932,6 +1079,7 @@ impl SnowApp {
                 Some(PaletteEntry::Symbol { line, column, .. }) => {
                     Some(PaletteChoice::Symbol(*line, *column))
                 }
+                Some(PaletteEntry::Task { index, .. }) => Some(PaletteChoice::Task(*index)),
                 None => None,
             };
             self.palette_overlay = None;
@@ -951,6 +1099,10 @@ impl SnowApp {
                     }
                     self.suppress_editor_input = true;
                 }
+                Some(PaletteChoice::Task(index)) => {
+                    self.run_workspace_task(index);
+                    self.suppress_editor_input = true;
+                }
                 None => {}
             }
         } else if close {
@@ -967,6 +1119,7 @@ enum PaletteChoice {
     Command(CommandId),
     File(PathBuf),
     Symbol(usize, usize),
+    Task(usize),
 }
 
 // -------------------------------------------------------------------------
@@ -2602,6 +2755,7 @@ impl SnowApp {
                         ("Run default task", Some(CommandId::RunDefaultTask), ""),
                         ("Stop running task", Some(CommandId::StopTask), ""),
                         ("Open console", Some(CommandId::OpenConsole), ""),
+                        ("Run workspace task", Some(CommandId::RunWorkspaceTask), ""),
                         ("Run Cargo check", Some(CommandId::RunCargoCheck), ""),
                         ("Run Cargo test", Some(CommandId::RunCargoTest), ""),
                         ("Run Cargo run", Some(CommandId::RunCargoRun), ""),
@@ -3044,5 +3198,42 @@ mod tests {
     #[test]
     fn theme_palette_round_trip_not_needed_but_variants_are_stable() {
         assert_eq!(ThemeKind::ALL.len(), 2);
+    }
+
+    #[test]
+    fn task_entries_filter_by_label_and_command() {
+        use crate::tasks_config::{TaskConfig, TaskDefinition};
+        let config = TaskConfig {
+            source: None,
+            error: None,
+            tasks: vec![
+                TaskDefinition {
+                    label: "Build".to_owned(),
+                    command: "cargo".to_owned(),
+                    args: vec!["build".to_owned()],
+                    cwd: None,
+                    options: None,
+                },
+                TaskDefinition {
+                    label: "Print toolchain info".to_owned(),
+                    command: "rustc --version".to_owned(),
+                    args: Vec::new(),
+                    cwd: None,
+                    options: None,
+                },
+            ],
+        };
+        let all = build_task_entries("", &config);
+        assert_eq!(all.len(), 2);
+        let build = build_task_entries("build", &config);
+        assert!(matches!(
+            &build[0],
+            PaletteEntry::Task { index: 0, label, .. } if label == "Build"
+        ));
+        let command = build_task_entries("rustc", &config);
+        assert!(matches!(&command[0], PaletteEntry::Task { index: 1, .. }));
+        assert!(build_task_entries("zzzz", &config).is_empty());
+        let tasks_mode = PaletteState::new(PaletteMode::Tasks);
+        assert_eq!(tasks_mode.effective_mode(), PaletteMode::Tasks);
     }
 }

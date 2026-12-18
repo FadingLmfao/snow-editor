@@ -14,10 +14,12 @@ use eframe::egui::{
     scroll_area::ScrollBarVisibility, vec2,
 };
 
+use super::palette::PaletteMode;
 use super::widgets;
 use super::{SnowApp, StatusKind};
 use crate::icons::{Icon, IconStyle, paint_icon};
 use crate::task::{self, OutputStream, RunningTask, TaskEvent, TaskKind, TaskSpec};
+use crate::tasks_config;
 use crate::theme::{Palette, medium, mono, sans};
 
 const MAX_OUTPUT_LINES: usize = 5000;
@@ -274,6 +276,34 @@ impl SnowApp {
             Ok(spec) => self.start_task_spec(spec),
             Err(message) => {
                 self.task.fail(message);
+            }
+        }
+    }
+
+    pub(super) fn open_workspace_task_picker(&mut self) {
+        if self.workspace.is_none() {
+            self.push_status("Open a folder to load tasks.json", StatusKind::Info);
+            return;
+        }
+        self.open_palette(PaletteMode::Tasks);
+    }
+
+    /// Run a task loaded from the workspace's `tasks.json` by index.
+    pub(super) fn run_workspace_task(&mut self, index: usize) {
+        let Some(definition) = self.task_config.tasks.get(index).cloned() else {
+            self.push_status("That task is no longer available", StatusKind::Info);
+            return;
+        };
+        let Some(root) = self.workspace_root().map(Path::to_path_buf) else {
+            self.task
+                .fail("Open a folder to run workspace tasks.".to_owned());
+            return;
+        };
+        match tasks_config::resolve(&definition, &root) {
+            Ok(spec) => self.start_task_spec(spec),
+            Err(message) => {
+                self.task.fail(message.clone());
+                self.push_toast(super::ToastKind::Error, message);
             }
         }
     }

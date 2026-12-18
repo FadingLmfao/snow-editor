@@ -1,0 +1,23 @@
+{
+  "tasks": [
+    {
+      "label": "Build Atlas",
+      "command": "cargo",
+      "args": ["build"]
+    },
+    {
+      "label": "Check Atlas",
+      "command": "cargo",
+      "args": ["check"]
+    },
+    {
+      "label": "Test Atlas",
+      "command": "cargo",
+      "args": ["test"]
+    },
+    {
+      "label": "Print toolchain info",
+      "command": "rustc --version && cargo --version"
+    }
+  ]
+}

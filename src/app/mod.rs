@@ -31,6 +31,7 @@ use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE, Settings};
 use crate::drafts;
 use crate::editor::{Document, Position};
 use crate::syntax::{Highlighter, Language};
+use crate::tasks_config::{self, TaskConfig};
 use crate::theme::{Palette, ThemeKind, apply_theme, install_fonts};
 use crate::watch::{self, FileStamp, WatchAction};
 use crate::workspace::{self, WorkspaceError, WorkspaceIndex};
@@ -242,6 +243,7 @@ pub struct SnowApp {
     search: ProjectSearchState,
     git: GitState,
     task: TaskPanel,
+    task_config: TaskConfig,
     shortcut_editor: ShortcutEditorState,
     toasts: Vec<Toast>,
     status: Option<StatusMessage>,
@@ -293,6 +295,7 @@ impl SnowApp {
             search: ProjectSearchState::default(),
             git: GitState::default(),
             task: TaskPanel::default(),
+            task_config: TaskConfig::default(),
             shortcut_editor: ShortcutEditorState::default(),
             toasts: Vec::new(),
             status: None,
@@ -590,6 +593,7 @@ impl SnowApp {
             }
         }
         self.refresh_tree_watch_snapshot();
+        self.reload_workspace_tasks();
         self.last_tree_poll = Instant::now();
     }
 
@@ -724,6 +728,14 @@ impl SnowApp {
             .map(|state| state.index.dirs.keys().cloned().collect())
             .unwrap_or_default();
         self.tree_watch = watch::snapshot_dirs(&dirs);
+    }
+
+    /// Load workspace task definitions from `tasks.json` (or `.snow/tasks.json`).
+    pub(super) fn reload_workspace_tasks(&mut self) {
+        self.task_config = match self.workspace_root() {
+            Some(root) => tasks_config::load(root),
+            None => TaskConfig::default(),
+        };
     }
 
     /// Atomic saves and Save As can touch a directory without changing its
@@ -1665,6 +1677,9 @@ impl SnowApp {
             CommandId::RunCargoTest => self.run_task(crate::task::TaskKind::CargoTest),
             CommandId::RunCargoRun => self.run_task(crate::task::TaskKind::CargoRun),
             CommandId::RunCurrentFile => self.run_task(crate::task::TaskKind::CurrentFile),
+            CommandId::RunWorkspaceTask => {
+                self.open_workspace_task_picker();
+            }
             CommandId::StopTask => self.stop_task(),
             CommandId::ToggleOutput => self.toggle_output(),
             CommandId::OpenConsole => self.focus_console(),

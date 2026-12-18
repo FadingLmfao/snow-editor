@@ -75,6 +75,7 @@ impl SnowApp {
                             index: Arc::new(index),
                         });
                         self.refresh_tree_watch_snapshot();
+                        self.reload_workspace_tasks();
                         self.last_tree_poll = Instant::now();
                         self.active_activity = Activity::Explorer;
                         self.sidebar_visible = true;
@@ -317,6 +318,21 @@ impl SnowApp {
             }
             if token == "taskdemo" {
                 self.task.fixture_demo();
+                continue;
+            }
+            if token == "taskpicker" {
+                self.open_palette(PaletteMode::Tasks);
+                continue;
+            }
+            if let Some(label) = token.strip_prefix("wstask:") {
+                if let Some(index) = self
+                    .task_config
+                    .tasks
+                    .iter()
+                    .position(|task| task.label == label)
+                {
+                    self.run_workspace_task(index);
+                }
                 continue;
             }
             if token == "runprobe" {

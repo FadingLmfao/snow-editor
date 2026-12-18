@@ -20,6 +20,7 @@ pub enum TaskKind {
     CargoRun,
     CurrentFile,
     Console,
+    Configured,
 }
 
 impl TaskKind {
@@ -30,6 +31,7 @@ impl TaskKind {
             Self::CargoRun => "Cargo Run",
             Self::CurrentFile => "Run Current File",
             Self::Console => "Console",
+            Self::Configured => "Configured Task",
         }
     }
 }
@@ -149,7 +151,7 @@ pub fn resolve_task(
                 TaskKind::CargoCheck => ("check", "cargo check"),
                 TaskKind::CargoTest => ("test", "cargo test"),
                 TaskKind::CargoRun => ("run", "cargo run"),
-                TaskKind::CurrentFile | TaskKind::Console => unreachable!(),
+                TaskKind::CurrentFile | TaskKind::Console | TaskKind::Configured => unreachable!(),
             };
             Ok(TaskSpec {
                 kind,
@@ -208,6 +210,7 @@ pub fn resolve_task(
             })
         }
         TaskKind::Console => Err("Console commands are built by shell_spec.".to_owned()),
+        TaskKind::Configured => Err("Configured tasks are built from tasks.json.".to_owned()),
     }
 }
 

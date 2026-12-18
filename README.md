@@ -40,17 +40,17 @@ Snow Editor features a minimal, floating-window design with two carefully design
 |---|---|
 | ![Git commit](docs/screenshots/git-commit.png) | ![Disk conflict](docs/screenshots/disk-conflict.png) |
 
-| Console | Keyboard Shortcuts |
+| Console | Task Picker |
 |---|---|
-| ![Console](docs/screenshots/console.png) | ![Shortcuts](docs/screenshots/shortcuts.png) |
+| ![Console](docs/screenshots/console.png) | ![Task picker](docs/screenshots/task-picker.png) |
 
-| Settings | Porcelain in action |
+| Keyboard Shortcuts | Settings |
 |---|---|
-| ![Settings](docs/screenshots/settings.png) | ![Porcelain](docs/screenshots/porcelain.png) |
+| ![Shortcuts](docs/screenshots/shortcuts.png) | ![Settings](docs/screenshots/settings.png) |
 
-| Empty workspace | |
+| Porcelain in action | Empty workspace |
 |---|---|
-| ![Empty](docs/screenshots/empty.png) | |
+| ![Porcelain](docs/screenshots/porcelain.png) | ![Empty](docs/screenshots/empty.png) |
 
 ---
 
@@ -84,6 +84,7 @@ Snow Editor already includes a range of tools for everyday development.
 **Developer Tools**
 - Command palette for quick access to editor actions.
 - Built-in task runner for Cargo (`check`, `test`, `run`) and the current script file (`.py`, `.js`/`.mjs`/`.cjs`, `.sh`/`.bash`, `.rb`).
+- Workspace task configuration: define named tasks in `tasks.json` (or `.snow/tasks.json`) at the workspace root and run them through **Run Workspace Task…** in the command palette. Supports direct programs with `args`, shell commands when `args` is omitted, and per-task `cwd`/`options.cwd` inside the workspace.
 - Integrated command console in the output drawer: open it with `` Ctrl + ` `` or the terminal button/command palette, type any shell command (for example `cargo build`, `cargo run` or `git status`), and stream its output in the workspace root. Up/Down browses recent command history.
 - Live streaming command output in an in-editor drawer, with stop (`Shift + F5`), clear, toggle (`Ctrl + Shift + U`), close and exit status.
 - Customisable keyboard shortcuts: open Keyboard Shortcuts (Settings or command palette), click any shortcut row, press the new chord, and it is saved immediately. Conflicts are rejected, and `Reset all` restores the defaults. Overrides live under `keybindings` in `settings.json`.
@@ -111,10 +112,32 @@ Snow Editor already includes a range of tools for everyday development.
 | Run default task / stop task | `F5` / `Shift + F5` |
 | Open console | `` Ctrl + ` `` |
 | Toggle output drawer | `Ctrl + Shift + U` |
+| Run workspace task | Command palette → `Run Workspace Task…` |
 | Show files / Git | `Ctrl + Shift + E` / `Ctrl + Shift + G` |
 | Toggle sidebar / theme | `Ctrl + B` / `Ctrl + Alt + T` |
 
 The in-app Keyboard Shortcuts sheet is the full, rebindable reference.
+
+---
+
+## Task Configuration
+
+Add a `tasks.json` file at the workspace root (or `.snow/tasks.json`):
+
+```json
+{
+  "tasks": [
+    { "label": "Build", "command": "cargo", "args": ["build"] },
+    { "label": "Check", "command": "cargo check" },
+    { "label": "Run script", "command": "python", "args": ["scripts/run.py"], "cwd": "tools" }
+  ]
+}
+```
+
+- When `args` is present, the command is executed directly with those arguments. Without `args`, the command string is run through the platform shell (`cmd /C` on Windows, `sh -c` elsewhere).
+- `cwd` (or VS Code-style `options.cwd`) is optional and must resolve to a directory inside the workspace.
+- Tasks load when the workspace opens or refreshes. Open the command palette and choose **Run Workspace Task…**, or bind a shortcut to it from the Keyboard Shortcuts sheet (it appears there as “Run workspace task”).
+- The included `samples/atlas/tasks.json` has runnable examples.
 
 ---
 
@@ -206,7 +229,7 @@ The compiled executable will be available in `target/release/`.
 
 Snow Editor is an early-stage project and is actively being developed.
 
-The core editing experience, workspace management, search and replace, themes, developer tools, command console, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
+The core editing experience, workspace management, search and replace, themes, developer tools, command console, workspace task configuration, Git status/staging/commit, task runner, external-change watching, auto-save/draft recovery and session restoration are already implemented.
 
 However, Snow Editor is not yet intended to be a complete replacement for more established development environments.
 
@@ -238,6 +261,7 @@ Keep this checklist updated as work lands.
 - [x] Go to Symbol (`Ctrl + T` / `@`).
 - [x] Task runner with streaming output drawer for Cargo and scripts.
 - [x] Command console in the output drawer for arbitrary workspace shell commands, with history, streaming output and stop/clear.
+- [x] Unified workspace task configuration from `tasks.json` with a task picker, validation and direct/shell execution.
 - [x] Horizontal editor tab strip; open documents moved out of the sidebar.
 - [x] Command palette and command icons for all new actions.
 - [x] Git sidebar panel (branch, upstream, ahead/behind, changed files) with per-file Stage/Unstage, Stage all, Commit dialog, tree markers and footer branch indicator.
@@ -262,7 +286,6 @@ Keep this checklist updated as work lands.
 - [ ] Replace preview with per-match selection and cross-file undo.
 - [ ] Formatter and linter integrations.
 - [ ] User themes/theme editor and per-workspace settings.
-- [ ] Unified task configuration (for example from `tasks.json`).
 - [ ] Keybinding profiles, import/export and a discoverable unbind action.
 - [ ] Test/CI hardening and Linux/macOS verification.
 - [ ] Accessibility, IME and screen-reader improvements.
@@ -274,6 +297,7 @@ Keep this checklist updated as work lands.
 - External-change detection uses polling rather than a native filesystem watcher: open saved files are compared every 900 ms (modification time and size) and indexed directories every 1.2 s. Directory changes trigger a full workspace rescan, which can be costly in very large repositories, and same-size file edits within one timestamp tick could be missed. Dirty buffers are never auto-merged: saving overwrites the disk version; click the `Disk changed` chip or run Revert File from Disk to reload.
 - Auto-save is a 1.2 s periodic timer rather than an idle debounce, so it can write while you are still typing; it only touches files that already have a path and skips tabs showing a `Disk changed` conflict. Untitled buffers are never written to a project file: they are snapshotted to `drafts.json` (~500 ms debounce, at most 16 drafts of up to 2 MiB each). Recovered drafts reopen as dirty tabs with no undo history, and `--no-restore` disables loading and managing drafts.
 - The task runner and console are one-way (no PTY or interactive stdin), support one task at a time, and kill only the direct child on stop. Console commands run through `cmd /C` on Windows and `sh -c` elsewhere, so interactive programs will not work; the last 50 commands are kept in history. Output is plain text (ANSI colours are not interpreted) and capped at 5,000 lines.
+- Workspace tasks are loaded from `tasks.json` (or `.snow/tasks.json`) on workspace open/refresh, not live-reloaded on every edit to the file; invalid or oversized configs are reported in the task picker. A task's `cwd` must resolve inside the workspace, and configured tasks run through the same one-way pipeline (no PTY/stdin).
 - Go to Symbol uses heuristic line scanning rather than a full parser.
 - Bracket matching handles literal bracket characters and does not skip brackets inside strings or comments.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
