@@ -24,7 +24,51 @@ pub(super) struct FixtureScreenshot {
     pub requested: bool,
 }
 
+/// Debug-only LSP interaction fired once the language server is ready, so
+/// fixture screenshots can exercise hover/completion/definition/formatting.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum FixtureLspAction {
+    Hover,
+    Completion,
+    Definition,
+    Format,
+    Save,
+}
+
 impl SnowApp {
+    /// Fire a pending fixture LSP action once the server has had time to load
+    /// the workspace (rust-analyzer returns empty results while loading).
+    pub(super) fn advance_fixture_lsp(&mut self) {
+        let Some(action) = self.fixture_lsp else {
+            return;
+        };
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let Some(path) = self.tabs[index].doc.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let ready = self.lsp.is_ready_for(&path);
+        if !ready {
+            return;
+        }
+        let since = *self.fixture_lsp_ready.get_or_insert_with(Instant::now);
+        // rust-analyzer answers Ready before the workspace is loaded and returns
+        // empty hover/completion results during that window; wait until the
+        // project has had time to load before firing the screenshot action.
+        if since.elapsed() < Duration::from_millis(10_000) {
+            return;
+        }
+        self.fixture_lsp = None;
+        match action {
+            FixtureLspAction::Hover => self.lsp_show_hover_at_caret(),
+            FixtureLspAction::Completion => self.lsp_trigger_completion(),
+            FixtureLspAction::Definition => self.lsp_go_to_definition(),
+            FixtureLspAction::Format => self.lsp_format_document(),
+            FixtureLspAction::Save => self.save_active(),
+        }
+    }
+
     /// Debug-only framebuffer screenshot capture. Reads the OpenGL framebuffer
     /// through egui's `Screenshot` viewport command, writes a BMP, then exits.
     /// This works even when the window is occluded by other applications.
@@ -314,6 +358,31 @@ impl SnowApp {
             }
             if let Some(text) = token.strip_prefix("status:") {
                 self.push_status(text.to_owned(), super::StatusKind::Success);
+                continue;
+            }
+            if token == "lsp-hover" {
+                self.fixture_lsp = Some(FixtureLspAction::Hover);
+                self.fixture_lsp_ready = None;
+                continue;
+            }
+            if token == "lsp-completion" {
+                self.fixture_lsp = Some(FixtureLspAction::Completion);
+                self.fixture_lsp_ready = None;
+                continue;
+            }
+            if token == "lsp-definition" {
+                self.fixture_lsp = Some(FixtureLspAction::Definition);
+                self.fixture_lsp_ready = None;
+                continue;
+            }
+            if token == "lsp-format" {
+                self.fixture_lsp = Some(FixtureLspAction::Format);
+                self.fixture_lsp_ready = None;
+                continue;
+            }
+            if token == "lsp-save" {
+                self.fixture_lsp = Some(FixtureLspAction::Save);
+                self.fixture_lsp_ready = None;
                 continue;
             }
             if token == "taskdemo" {

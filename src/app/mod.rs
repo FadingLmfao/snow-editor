@@ -30,6 +30,7 @@ mod explorer;
 #[cfg(debug_assertions)]
 mod fixture;
 mod git_view;
+mod lsp;
 mod output;
 mod palette;
 mod session;
@@ -50,6 +51,7 @@ use crate::tasks::config::TaskConfig;
 use crate::ui::theme::{apply_theme, install_fonts};
 
 pub(super) use commands::encode_shortcut;
+use lsp::LspState;
 use palette::Dialog;
 pub(super) use state::ShortcutEditorState;
 pub use state::{
@@ -93,6 +95,7 @@ impl SnowApp {
             git: git_view::GitState::default(),
             task: output::TaskPanel::default(),
             task_config: TaskConfig::default(),
+            lsp: LspState::default(),
             shortcut_editor: ShortcutEditorState::default(),
             toasts: Vec::new(),
             status: None,
@@ -113,6 +116,10 @@ impl SnowApp {
             draft_write_failed: false,
             #[cfg(debug_assertions)]
             fixture_screenshot: None,
+            #[cfg(debug_assertions)]
+            fixture_lsp: None,
+            #[cfg(debug_assertions)]
+            fixture_lsp_ready: None,
         };
         if let Some(warning) = outcome.warning {
             app.push_toast(ToastKind::Warning, warning);
@@ -218,6 +225,7 @@ impl eframe::App for SnowApp {
         self.advance_draft_recovery(ctx);
         self.advance_tree_watch(ctx);
         self.prune_transient(ctx);
+        self.advance_lsp(ctx);
 
         if ctx.input(|input| input.viewport().close_requested()) && !self.closing_now {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -243,6 +251,7 @@ impl eframe::App for SnowApp {
             }
         }
 
+        self.handle_lsp_popup_keys(ctx);
         self.handle_shortcuts(ctx);
 
         let palette = self.palette();
@@ -255,6 +264,7 @@ impl eframe::App for SnowApp {
         self.handle_resize_edges(ctx);
         self.show_context_menu(ctx);
         self.show_find_overlay(ctx);
+        self.show_lsp_overlays(ctx);
         self.show_palette_overlay(ctx);
         self.show_dialog(ctx);
         self.show_diff_overlay(ctx);

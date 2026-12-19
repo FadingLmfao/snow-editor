@@ -49,11 +49,11 @@ pub fn format_shortcut(key: Key, modifiers: Modifiers) -> String {
     if modifiers.command {
         parts.push("Ctrl".to_owned());
     }
-    if modifiers.alt {
-        parts.push("Alt".to_owned());
-    }
     if modifiers.shift {
         parts.push("Shift".to_owned());
+    }
+    if modifiers.alt {
+        parts.push("Alt".to_owned());
     }
     parts.push(key_display(key));
     parts.join("+")
@@ -210,6 +210,12 @@ pub fn shortcut_bindings() -> Vec<(Modifiers, Key, CommandId)> {
         (command, Key::Plus, IncreaseFontSize),
         (command, Key::Minus, DecreaseFontSize),
         (command, Key::Num0, ResetFontSize),
+        (Modifiers::NONE, Key::F12, GoToDefinition),
+        (command | shift, Key::I, ShowHover),
+        (command, Key::Space, TriggerCompletion),
+        (shift | alt, Key::F, FormatDocument),
+        (Modifiers::NONE, Key::F8, NextDiagnostic),
+        (shift, Key::F8, PreviousDiagnostic),
     ]
 }
 
@@ -334,7 +340,7 @@ mod tests {
         }));
         assert_eq!(
             effective_shortcut_label(Save, &overrides),
-            "Ctrl+Alt+Shift+S"
+            "Ctrl+Shift+Alt+S"
         );
         // Ctrl+S was freed when Save moved to another chord.
         assert_eq!(shortcut_conflict(&overrides, Find, "Ctrl+S"), None);

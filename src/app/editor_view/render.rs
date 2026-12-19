@@ -12,19 +12,21 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
-    self, Color32, CursorIcon, Id, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2,
+    self, Color32, CursorIcon, Id, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2,
     scroll_area::ScrollBarVisibility, vec2,
 };
 
+use crate::app::lsp::{DefinitionClick, DiagnosticSpan, HoverTarget, LspState};
 use crate::app::widgets;
 use crate::app::{BracketCache, SnowApp, Tab};
 use crate::editor::Position;
 use crate::syntax::TokenKind;
 use crate::ui::theme::{Palette, syntax_color, with_alpha};
 
+use super::diagnostics::{line_diagnostics, severity_color, worst_severity};
 use super::geometry::{
-    HitTest, bracket_match, editor_layout, expand_tabs, hit_test, line_selection, word_bounds,
-    x_for_source_col, x_in_galley,
+    EditorLayout, HitTest, bracket_match, editor_layout, expand_tabs, hit_test, line_selection,
+    word_bounds, x_for_source_col, x_in_galley,
 };
 use super::input::handle_editor_keyboard;
 
@@ -33,6 +35,11 @@ impl SnowApp {
         self.editor_rect = rect;
         let palette = self.palette();
         ui.painter().rect_filled(rect, 0, palette.editor);
+        // The render pass republishes the LSP editor anchors every frame; a tab
+        // switch or an empty editor leaves them cleared rather than stale.
+        self.lsp.caret_rect = None;
+        self.lsp.hover_target = None;
+        self.lsp.definition_click = None;
         let Some(index) = self.active_tab else {
             self.show_empty_main(ui, rect);
             return;
@@ -49,9 +56,13 @@ impl SnowApp {
             && self.diff_view.is_none();
         let tab_width = self.settings.tab_width;
         let font_size = self.settings.font_size;
-        let Some(tab) = self.tabs.get_mut(index) else {
+        // Borrow the tab and the LSP state separately so the render pass can
+        // read diagnostics and publish anchors without borrowing all of `self`.
+        let Self { tabs, lsp, .. } = self;
+        let Some(tab) = tabs.get_mut(index) else {
             return;
         };
+        let diagnostics = lsp.diagnostic_spans_for(tab);
         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
             render_editor(
                 ui,
@@ -62,6 +73,8 @@ impl SnowApp {
                 tab_width,
                 keyboard_enabled,
                 mouse_enabled,
+                &diagnostics,
+                lsp,
             );
         });
     }
@@ -77,6 +90,8 @@ fn render_editor(
     tab_width: usize,
     keyboard_enabled: bool,
     mouse_enabled: bool,
+    diagnostics: &[DiagnosticSpan],
+    lsp: &mut LspState,
 ) {
     let layout = editor_layout(ui, tab, font_size, tab_width);
     let total_lines = tab.doc.line_count().max(1);
@@ -112,14 +127,49 @@ fn render_editor(
                 if response.hovered() || response.dragged() {
                     ui.ctx().set_cursor_icon(CursorIcon::Text);
                 }
+                // Publish the text position under the pointer for the LSP
+                // controller's hover dwell timer. Only resting pointers over
+                // text count: not the gutter, the row padding or a drag.
+                // Popup cards live on a higher layer, so `hovered` is already
+                // false while the pointer is over a card.
+                let pointer_down = ui.input(|input| input.pointer.any_down());
+                if response.hovered()
+                    && !response.dragged()
+                    && !pointer_down
+                    && let Some(pointer) = response.hover_pos()
+                {
+                    let hover_hit = hit_test(ui, tab, &layout, origin, pointer);
+                    if hit_is_over_text(&hover_hit, pointer, origin, &layout, total_lines) {
+                        lsp.hover_target = Some(HoverTarget {
+                            tab_id: tab.id,
+                            position: hover_hit.position,
+                            pointer,
+                        });
+                    }
+                }
                 let shift = ui.input(|input| input.modifiers.shift);
+                let command_click = ui.input(|input| {
+                    let modifiers = input.modifiers;
+                    (modifiers.command || modifiers.ctrl) && !modifiers.alt
+                });
                 let pointer = response
                     .interact_pointer_pos()
                     .or_else(|| ui.input(|input| input.pointer.latest_pos()));
                 if let Some(pointer) = pointer {
                     let hit = hit_test(ui, tab, &layout, origin, pointer);
                     let mut used_pointer = false;
-                    if response.triple_clicked() {
+                    if command_click
+                        && response.clicked()
+                        && hit_is_over_text(&hit, pointer, origin, &layout, total_lines)
+                    {
+                        // Ctrl/Cmd+click asks for go-to-definition; the cursor
+                        // and selection stay exactly where they were.
+                        lsp.definition_click = Some(DefinitionClick {
+                            tab_id: tab.id,
+                            position: hit.position,
+                        });
+                        used_pointer = true;
+                    } else if response.triple_clicked() {
                         let (anchor, head) = line_selection(&tab.doc, hit.line);
                         tab.doc.set_selection(anchor, head);
                         used_pointer = true;
@@ -289,6 +339,26 @@ fn render_editor(
                     layout.row_height,
                     palette,
                 );
+                // Publish the caret's screen rectangle for completion anchoring,
+                // independent of blink state and selection.
+                if line == active_line {
+                    let caret_x = x_in_galley(
+                        &galley,
+                        line_text,
+                        cursor_position.column,
+                        &display,
+                        layout.tab_width,
+                    );
+                    lsp.caret_rect = Some(Rect::from_min_size(
+                        pos2(origin.x + layout.text_x + caret_x, row_top),
+                        vec2(layout.char_width.max(2.0), layout.row_height),
+                    ));
+                }
+                let diagnostic_marks = if diagnostics.is_empty() {
+                    Vec::new()
+                } else {
+                    line_diagnostics(diagnostics, line, line_text.chars().count())
+                };
 
                 // Indent guides: one per tab stop within leading whitespace.
                 let leading = display
@@ -326,6 +396,15 @@ fn render_editor(
                     number_galley,
                     Color32::PLACEHOLDER,
                 );
+                // A small severity dot left of the line number marks the worst
+                // diagnostic touching this row without shifting the text.
+                if let Some(worst) = worst_severity(&diagnostic_marks) {
+                    gutter_painter.circle_filled(
+                        pos2(viewport_left + 11.0, row_top + layout.row_height / 2.0),
+                        2.5,
+                        severity_color(palette, worst),
+                    );
+                }
 
                 // Search match highlights.
                 if tab.find.open && !tab.find.matches.is_empty() {
@@ -459,6 +538,32 @@ fn render_editor(
                     Color32::PLACEHOLDER,
                 );
 
+                // Inline diagnostics: a wavy underline just above the row
+                // bottom. Marks arrive least-severe first, so overlapping spans
+                // leave the most severe colour on top; zero-width spans become
+                // a short mark at the diagnostic position.
+                for mark in &diagnostic_marks {
+                    let x0 = x_in_galley(
+                        &galley,
+                        line_text,
+                        mark.start_col,
+                        &display,
+                        layout.tab_width,
+                    );
+                    let mut x1 =
+                        x_in_galley(&galley, line_text, mark.end_col, &display, layout.tab_width);
+                    if mark.end_col <= mark.start_col || x1 <= x0 + 0.5 {
+                        x1 = x0 + (layout.char_width * 0.7).max(5.0);
+                    }
+                    paint_diagnostic_squiggle(
+                        &text_painter,
+                        origin.x + layout.text_x + x0,
+                        origin.x + layout.text_x + x1,
+                        row_top + layout.row_height - 2.5,
+                        severity_color(palette, mark.severity),
+                    );
+                }
+
                 // Caret.
                 if !has_selection && line == active_line {
                     let now = Instant::now();
@@ -553,4 +658,46 @@ fn highlighted_galley(
         }
     }
     ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+// -------------------------------------------------------------------------
+// LSP helpers
+// -------------------------------------------------------------------------
+
+/// Whether a hit test landed on actual text cells rather than the gutter, the
+/// gap before the first character or the empty space below the last line.
+fn hit_is_over_text(
+    hit: &HitTest,
+    pointer: Pos2,
+    origin: Pos2,
+    layout: &EditorLayout,
+    total_lines: usize,
+) -> bool {
+    !hit.in_gutter
+        && pointer.x >= origin.x + layout.text_x
+        && pointer.y >= origin.y + layout.top_pad
+        && pointer.y < origin.y + layout.top_pad + total_lines as f32 * layout.row_height
+}
+
+/// Paint a small wavy underline for a diagnostic span.
+///
+/// The wave phase is derived from the absolute x coordinate, so overlapping
+/// spans produce the same wave at the same screen x and the more severe colour
+/// (painted later) covers the others cleanly.
+fn paint_diagnostic_squiggle(painter: &egui::Painter, x0: f32, x1: f32, y: f32, color: Color32) {
+    let width = x1 - x0;
+    if width < 0.75 {
+        return;
+    }
+    const STEP: f32 = 2.0;
+    const AMPLITUDE: f32 = 1.15;
+    const PERIOD: f32 = 6.0;
+    let segments = (width / STEP).ceil().max(1.0) as usize;
+    let mut points = Vec::with_capacity(segments + 1);
+    for index in 0..=segments {
+        let x = (x0 + index as f32 * STEP).min(x1);
+        let wave = ((x / PERIOD) * std::f32::consts::TAU).sin() * AMPLITUDE;
+        points.push(pos2(x, y + wave));
+    }
+    painter.add(egui::Shape::line(points, Stroke::new(1.25, color)));
 }

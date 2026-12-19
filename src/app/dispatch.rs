@@ -47,6 +47,7 @@ impl SnowApp {
     }
 
     pub(super) fn execute_command(&mut self, id: CommandId, ctx: &Context) {
+        self.lsp_dismiss_popups();
         match id {
             CommandId::NewTextFile => {
                 widgets::clear_text_focus(ctx);
@@ -164,6 +165,13 @@ impl SnowApp {
                 }
             }
             CommandId::ShowDiff => self.show_active_file_diff(),
+            CommandId::GoToDefinition => self.lsp_go_to_definition(),
+            CommandId::ShowHover => self.lsp_show_hover_at_caret(),
+            CommandId::TriggerCompletion => self.lsp_trigger_completion(),
+            CommandId::FormatDocument => self.lsp_format_document(),
+            CommandId::NextDiagnostic => self.lsp_step_diagnostic(true),
+            CommandId::PreviousDiagnostic => self.lsp_step_diagnostic(false),
+            CommandId::RestartLanguageServers => self.restart_language_servers(),
         }
     }
 

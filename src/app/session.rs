@@ -48,6 +48,7 @@ impl SnowApp {
         let mut saved = 0usize;
         let mut first_error: Option<String> = None;
         let mut saved_paths: Vec<PathBuf> = Vec::new();
+        let mut saved_indices: Vec<usize> = Vec::new();
         for index in indices {
             let Some(tab) = self.tabs.get_mut(index) else {
                 continue;
@@ -60,6 +61,7 @@ impl SnowApp {
                         saved_paths.push(path.to_path_buf());
                     }
                     saved += 1;
+                    saved_indices.push(index);
                 }
                 Err(error) => {
                     if first_error.is_none() {
@@ -70,6 +72,9 @@ impl SnowApp {
         }
         for path in saved_paths {
             self.update_tree_watch_parent(&path);
+        }
+        for index in saved_indices {
+            self.lsp_on_saved(index);
         }
         if saved > 0 {
             self.push_status(

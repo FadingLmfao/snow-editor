@@ -17,6 +17,12 @@ use crate::ui::theme::ThemeKind;
 
 pub const MAX_RECENT_FOLDERS: usize = 8;
 pub const MAX_SESSION_FILES: usize = 24;
+/// Upper bounds applied to user-supplied language-server overrides.
+pub const MAX_LSP_SERVERS: usize = 32;
+pub const MAX_LSP_LANGUAGE_KEY_LEN: usize = 32;
+pub const MAX_LSP_COMMAND_CHARS: usize = 512;
+pub const MAX_LSP_ARGS: usize = 32;
+pub const MAX_LSP_ARG_CHARS: usize = 512;
 pub const MIN_FONT_SIZE: f32 = 11.0;
 pub const MAX_FONT_SIZE: f32 = 28.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -37,6 +43,16 @@ pub struct Settings {
     pub active_file: Option<PathBuf>,
     /// User shortcut overrides: command config key -> chord (e.g. `save` -> `Ctrl+S`).
     pub keybindings: BTreeMap<String, String>,
+    /// Whether language-server features (diagnostics, completion, hover, format)
+    /// are active. On by default so auto-detected servers work out of the box.
+    pub lsp_enabled: bool,
+    /// Format the active document with its language server before saving, when
+    /// the server advertises formatting support.
+    pub lsp_format_on_save: bool,
+    /// Per-language server overrides keyed by language id (e.g. `rust`). An
+    /// empty map means "only auto-detect servers on `PATH`"; an entry with an
+    /// empty `command` disables that language.
+    pub lsp_servers: BTreeMap<String, crate::lsp::LspServerConfig>,
 }
 
 impl Default for Settings {
@@ -51,6 +67,9 @@ impl Default for Settings {
             session_files: Vec::new(),
             active_file: None,
             keybindings: BTreeMap::new(),
+            lsp_enabled: true,
+            lsp_format_on_save: true,
+            lsp_servers: BTreeMap::new(),
         }
     }
 }
@@ -97,6 +116,46 @@ impl Settings {
                 && chord.len() <= 40
                 && !chord.chars().any(char::is_control)
         });
+
+        // Language-server overrides come from disk or hand-edited JSON and are
+        // treated as untrusted: only sane language ids and commands survive,
+        // and every bound is enforced so a corrupt file cannot launch an
+        // arbitrarily large command line. An empty (or whitespace-only) command
+        // is the registry's explicit "disable this language" marker, so it is
+        // kept with its arguments cleared; a command that is non-empty but
+        // contains control characters or exceeds the bound drops the entry.
+        // Invalid or over-long arguments drop just that argument. Iterating the
+        // `BTreeMap` keeps the 32-entry bound deterministic: the lowest
+        // language ids win and re-sanitizing is a no-op.
+        let mut servers = BTreeMap::new();
+        for (language, mut server) in std::mem::take(&mut self.lsp_servers) {
+            if servers.len() >= MAX_LSP_SERVERS {
+                break;
+            }
+            if !valid_lsp_language_key(&language) {
+                continue;
+            }
+            let trimmed = server.command.trim();
+            if trimmed.is_empty() {
+                server.command.clear();
+                server.args.clear();
+                servers.insert(language, server);
+                continue;
+            }
+            let Some(command) = sanitize_lsp_command(trimmed) else {
+                continue;
+            };
+            let args = server
+                .args
+                .iter()
+                .filter_map(|arg| sanitize_lsp_arg(arg))
+                .take(MAX_LSP_ARGS)
+                .collect();
+            server.command = command;
+            server.args = args;
+            servers.insert(language, server);
+        }
+        self.lsp_servers = servers;
     }
 
     /// Record a folder as most-recently-used, moving it to the front.
@@ -198,6 +257,37 @@ impl Settings {
     }
 }
 
+/// Language ids are non-empty lowercase ASCII identifiers (`rust`, `c_sharp`).
+fn valid_lsp_language_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_LSP_LANGUAGE_KEY_LEN
+        && key.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
+}
+
+/// Trim and validate a server command; `None` drops the whole entry because a
+/// command containing control characters or exceeding the bound is not runnable.
+fn sanitize_lsp_command(command: &str) -> Option<String> {
+    let command = command.trim();
+    if command.is_empty()
+        || command.chars().count() > MAX_LSP_COMMAND_CHARS
+        || command.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(command.to_owned())
+}
+
+/// Validate one argument. Arguments are preserved verbatim because spaces can
+/// be meaningful; control characters or over-long values drop that argument.
+fn sanitize_lsp_arg(arg: &str) -> Option<String> {
+    if arg.chars().count() > MAX_LSP_ARG_CHARS || arg.chars().any(char::is_control) {
+        return None;
+    }
+    Some(arg.to_owned())
+}
+
 pub struct LoadOutcome {
     pub settings: Settings,
     pub warning: Option<String>,
@@ -237,6 +327,13 @@ mod tests {
         ))
     }
 
+    fn lsp_server(command: &str, args: &[&str]) -> crate::lsp::LspServerConfig {
+        crate::lsp::LspServerConfig {
+            command: command.to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
     #[test]
     fn defaults_are_valid() {
         let mut settings = Settings::default();
@@ -245,6 +342,9 @@ mod tests {
         assert_eq!(settings.tab_width, 4);
         assert_eq!(settings.theme, ThemeKind::GlacierNight);
         assert!(!settings.auto_save);
+        assert!(settings.lsp_enabled);
+        assert!(settings.lsp_format_on_save);
+        assert!(settings.lsp_servers.is_empty());
     }
 
     #[test]
@@ -386,5 +486,225 @@ mod tests {
         assert_eq!(loaded.settings.font_size, DEFAULT_FONT_SIZE);
         assert_eq!(loaded.settings.tab_width, 4);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pre_lsp_settings_json_loads_with_lsp_defaults() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pre-lsp.json");
+        fs::write(&path, r#"{"theme":"paper-snow","auto_save":true}"#).unwrap();
+        let loaded = Settings::load_from(&path);
+        assert!(loaded.warning.is_none());
+        assert!(loaded.settings.lsp_enabled);
+        assert!(loaded.settings.lsp_format_on_save);
+        assert!(loaded.settings.lsp_servers.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lsp_settings_round_trip_through_disk() {
+        let dir = scratch_dir();
+        let path = dir.join("settings.json");
+        let settings = Settings {
+            lsp_enabled: false,
+            lsp_format_on_save: false,
+            lsp_servers: BTreeMap::from([
+                ("rust".to_owned(), lsp_server("rust-analyzer", &["--stdio"])),
+                (
+                    "typescript".to_owned(),
+                    lsp_server("typescript-language-server", &["--stdio"]),
+                ),
+                (
+                    "python".to_owned(),
+                    lsp_server("pyright-langserver", &["--stdio", "--flag value"]),
+                ),
+                // An empty command is an explicit per-language disable marker.
+                ("go".to_owned(), lsp_server("", &[])),
+            ]),
+            ..Settings::default()
+        };
+        settings.save_to(&path).unwrap();
+
+        let loaded = Settings::load_from(&path);
+        assert!(loaded.warning.is_none());
+        assert!(!loaded.settings.lsp_enabled);
+        assert!(!loaded.settings.lsp_format_on_save);
+        assert_eq!(loaded.settings.lsp_servers, settings.lsp_servers);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lsp_sanitize_drops_invalid_keys_and_commands() {
+        let long_command = "c".repeat(MAX_LSP_COMMAND_CHARS + 1);
+        let long_key = "k".repeat(MAX_LSP_LANGUAGE_KEY_LEN + 1);
+        let mut settings = Settings {
+            lsp_servers: BTreeMap::from([
+                (
+                    "rust".to_owned(),
+                    lsp_server("  rust-analyzer  ", &["--stdio"]),
+                ),
+                (
+                    "c_sharp-2".to_owned(),
+                    lsp_server("csharp-ls", &["--stdio"]),
+                ),
+                (
+                    "typescript".to_owned(),
+                    lsp_server("typescript-language-server", &["--stdio"]),
+                ),
+                ("".to_owned(), lsp_server("empty-key", &[])),
+                ("Rust".to_owned(), lsp_server("upper-key", &[])),
+                ("bad key".to_owned(), lsp_server("space-key", &[])),
+                ("bad!".to_owned(), lsp_server("symbol-key", &[])),
+                (long_key, lsp_server("long-key", &[])),
+                ("blank".to_owned(), lsp_server("   ", &["--ignored"])),
+                ("control".to_owned(), lsp_server("server\ninject", &[])),
+                ("too-long".to_owned(), lsp_server(&long_command, &[])),
+            ]),
+            ..Settings::default()
+        };
+        settings.sanitize();
+
+        assert_eq!(
+            settings.lsp_servers.keys().cloned().collect::<Vec<_>>(),
+            vec![
+                "blank".to_owned(),
+                "c_sharp-2".to_owned(),
+                "rust".to_owned(),
+                "typescript".to_owned()
+            ]
+        );
+        // Whitespace-only commands are kept as disable markers, args cleared.
+        assert_eq!(settings.lsp_servers["blank"].command, "");
+        assert!(settings.lsp_servers["blank"].args.is_empty());
+        assert_eq!(settings.lsp_servers["rust"].command, "rust-analyzer");
+        assert_eq!(
+            settings.lsp_servers["rust"].args,
+            vec!["--stdio".to_owned()]
+        );
+    }
+
+    #[test]
+    fn lsp_sanitize_keeps_empty_command_as_disable_marker() {
+        let mut settings = Settings {
+            lsp_servers: BTreeMap::from([
+                ("go".to_owned(), lsp_server("   ", &["--stdio"])),
+                ("rust".to_owned(), lsp_server("", &[])),
+                ("Bad".to_owned(), lsp_server("", &[])),
+                ("bad!".to_owned(), lsp_server("", &[])),
+            ]),
+            ..Settings::default()
+        };
+        settings.sanitize();
+
+        // Invalid keys are dropped even when the command is an empty disable
+        // marker; valid disable markers survive with arguments cleared.
+        assert_eq!(
+            settings.lsp_servers.keys().cloned().collect::<Vec<_>>(),
+            vec!["go".to_owned(), "rust".to_owned()]
+        );
+        assert_eq!(settings.lsp_servers["go"].command, "");
+        assert!(settings.lsp_servers["go"].args.is_empty());
+        assert_eq!(settings.lsp_servers["rust"].command, "");
+        assert!(settings.lsp_servers["rust"].args.is_empty());
+    }
+
+    #[test]
+    fn empty_command_override_survives_settings_json_round_trip() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("disable.json");
+        fs::write(
+            &path,
+            r#"{"lsp_servers":{"rust":{"command":""},"go":{"command":"  "}}}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load_from(&path);
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.lsp_servers.len(), 2);
+        assert_eq!(loaded.settings.lsp_servers["rust"].command, "");
+        assert_eq!(loaded.settings.lsp_servers["go"].command, "");
+
+        // Re-saving must not silently re-enable a disabled language: the marker
+        // survives load -> save -> load unchanged.
+        loaded.settings.save_to(&path).unwrap();
+        let reloaded = Settings::load_from(&path);
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.settings.lsp_servers, loaded.settings.lsp_servers);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lsp_sanitize_bounds_and_filters_args() {
+        let long_arg = "a".repeat(MAX_LSP_ARG_CHARS + 1);
+        let mut args = vec![
+            "--stdio".to_owned(),
+            "with space".to_owned(),
+            "bad\narg".to_owned(),
+            "nul\0arg".to_owned(),
+            long_arg,
+            String::new(),
+        ];
+        for index in 0..40 {
+            args.push(format!("--flag{index}"));
+        }
+        let mut settings = Settings {
+            lsp_servers: BTreeMap::from([("rust".to_owned(), lsp_server("rust-analyzer", &[]))]),
+            ..Settings::default()
+        };
+        settings.lsp_servers.get_mut("rust").unwrap().args = args;
+        settings.sanitize();
+
+        let server = &settings.lsp_servers["rust"];
+        assert_eq!(server.args.len(), MAX_LSP_ARGS);
+        assert_eq!(server.args[0], "--stdio");
+        assert_eq!(server.args[1], "with space");
+        assert_eq!(server.args[2], "");
+        assert_eq!(server.args[3], "--flag0");
+        assert!(
+            server
+                .args
+                .iter()
+                .all(|arg| !arg.chars().any(char::is_control))
+        );
+        assert!(
+            server
+                .args
+                .iter()
+                .all(|arg| arg.chars().count() <= MAX_LSP_ARG_CHARS)
+        );
+    }
+
+    #[test]
+    fn lsp_sanitize_caps_server_count_deterministically() {
+        let mut servers = BTreeMap::new();
+        for index in 0..(MAX_LSP_SERVERS + 8) {
+            // Every fifth entry is an empty-command disable marker: it still
+            // occupies one of the 32 slots.
+            let server = if index % 5 == 0 {
+                lsp_server("  ", &["--ignored"])
+            } else {
+                lsp_server(&format!("server-{index:02}"), &[])
+            };
+            servers.insert(format!("lang{index:02}"), server);
+        }
+        let mut settings = Settings {
+            lsp_servers: servers,
+            ..Settings::default()
+        };
+        settings.sanitize();
+
+        assert_eq!(settings.lsp_servers.len(), MAX_LSP_SERVERS);
+        assert!(settings.lsp_servers.contains_key("lang00"));
+        assert!(settings.lsp_servers.contains_key("lang31"));
+        assert!(!settings.lsp_servers.contains_key("lang32"));
+        assert!(!settings.lsp_servers.contains_key("lang39"));
+        assert_eq!(settings.lsp_servers["lang00"].command, "");
+        assert!(settings.lsp_servers["lang00"].args.is_empty());
+        assert_eq!(settings.lsp_servers["lang30"].command, "");
+        assert_eq!(settings.lsp_servers["lang31"].command, "server-31");
+        let once = settings.lsp_servers.clone();
+        settings.sanitize();
+        assert_eq!(settings.lsp_servers, once);
     }
 }

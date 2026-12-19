@@ -44,15 +44,20 @@ quality gates.
 src/
   main.rs        Native window bootstrap + CLI argument parsing
   lib.rs         Library root and domain declarations
+  process.rs     Shared process-tree ownership (Windows Job Objects / Unix
+                 process groups) used by tasks and language servers
   app/           egui shell: state, orchestration, commands, chrome, panels,
                  palettes, dialogs, editor view, explorer, git/diff views,
-                 task console
+                 task console, LSP integration (`app::lsp`)
   editor/        Text buffer, document model, editing, undo/redo, positions,
                  selections, line endings, in-file search
   workspace/     Workspace scanning/indexing, project search/replace,
                  filesystem operations, external-change detection
   tasks/         tasks.json config, task resolution, process spawning and
                  cancellation, output streaming
+  lsp/           Language Server Protocol client: JSON-RPC transport, protocol
+                 types, server registry, per-workspace service (document sync,
+                 diagnostics, completion, hover, definition, formatting)
   syntax/        Language definitions, lexer/highlighter, symbol extraction
   git/           Git status/stage/commit backend and unified diff parser
   config/        Settings persistence, session/recent folders, recovery drafts
@@ -63,16 +68,18 @@ Dependency direction:
 
 - `app` may depend on every domain module and coordinates them. Nothing in a
   domain module depends on `app`.
-- Domain modules (`workspace`, `editor`, `tasks`, `git`, `syntax`, `config`)
-  must not import `egui` or render UI. `config` may use shared theme *types*
-  from `ui::theme` for persistence; that is the only config→UI type dependency
-  and is not a licence for other domain modules to import UI code.
-- `workspace`, `editor`, `tasks`, `git` and `syntax` do not import each other
-  except where a documented domain relationship requires it (`tasks::config`
-  validates `cwd` through `workspace::safe_join`; `ui::theme` maps
-  `syntax::TokenKind` to colours).
+- Domain modules (`workspace`, `editor`, `tasks`, `lsp`, `git`, `syntax`,
+  `config`) must not import `egui` or render UI. `config` may use shared theme
+  *types* from `ui::theme` and the persisted `lsp::LspServerConfig` type; those
+  are type-only config dependencies, not a licence for other domain modules to
+  import UI code.
+- `workspace`, `editor`, `tasks`, `lsp`, `git` and `syntax` do not import each
+  other except where a documented domain relationship requires it
+  (`tasks::config` validates `cwd` through `workspace::safe_join`; `ui::theme`
+  maps `syntax::TokenKind` to colours). `tasks` and `lsp` share process-tree
+  ownership through the crate-internal `process` module.
 - Platform-specific code is isolated behind small interfaces inside the owning
-  module (`workspace::replace`, `tasks::process`, `ui::platform`).
+  module (`workspace::replace`, `process`, `tasks::process`, `lsp`, `ui::platform`).
 
 ---
 
@@ -155,8 +162,37 @@ preferences themselves and their persistence are owned by `app/settings.rs` and
 | `mod.rs` | Public task API and re-exports. |
 | `config.rs` | `TaskKind`/`TaskSpec`, `tasks.json`/`.snow/tasks.json` loading/validation, built-in task resolution, shell specs. |
 | `runner.rs` | `RunningTask`, task execution coordination/lifecycle, waiter thread, event wiring and process-tree tests. |
-| `process.rs` | Spawning, monitoring, cancellation, descendant teardown and exit status; platform-specific code (`cfg`) isolated here. |
+| `process.rs` | Spawning, monitoring, exit status and task-specific process orchestration; process-tree ownership itself is the shared `src/process.rs`. |
 | `output.rs` | `OutputStream`/`TaskEvent`, reader threads and bounded reader shutdown; line formatting. |
+
+### `src/process.rs` — shared process-tree ownership
+
+Crate-internal helper used by both `tasks` and `lsp`: `configure_background_command`
+(Windows `CREATE_NO_WINDOW`, Unix process group) and `ProcessTree` (Windows Job
+Object with `KILL_ON_JOB_CLOSE` + `TerminateJobObject` and `taskkill /T` fallback;
+Unix `killpg`). No UI or domain types live here.
+
+### `src/lsp/` — Language Server Protocol client
+
+| Module | Owns |
+|---|---|
+| `mod.rs` | Public LSP facade and re-exports. |
+| `jsonrpc.rs` | JSON-RPC 2.0 message types, `Content-Length` framing, reader/writer codec. |
+| `protocol.rs` | LSP data types: positions/ranges, diagnostics, completion items, hover, definitions, text edits, formatting options, server capabilities. |
+| `uri.rs` | `file://` URI ↔ path conversion (percent-encoding, Windows drive/UNC forms). |
+| `server.rs` | Language-id detection from paths, built-in server candidate table, `LspSettings`/`LspServerConfig`, executable resolution and per-language overrides. |
+| `client.rs` | `Client` handle: start/stop, `did*` notifications, typed request API with `ContentModified` retry, phase/request state and `Drop`; orchestrates the reader/process helpers. |
+| `client/process.rs` | Server process spawn through `crate::process` (`ProcessControl`/`Connection`/`spawn_server`) and the injectable test launcher seam. |
+| `client/reader.rs` | Initialize handshake, response routing, automatic replies to server→client requests, notification routing, failure detail and stderr tail. |
+| `client/wire.rs` | `initialize` params and `didOpen`/`didChange`/`didSave`/`didClose` message builders. |
+| `service.rs` | Per-workspace `LspService`: lazy server start per language, document sync, queued opens until ready, diagnostics store, typed completion/hover/definition/formatting requests, restart/shutdown and failure handling. |
+| `service/status.rs` | Status rows, `status_for_path`, availability wording and capability gates. |
+
+`lsp` never imports `egui` or `app`; it exposes typed data and `Receiver`-based
+responses. The application side lives in `app/lsp/` (`mod.rs` coordination +
+`edits.rs` coordinate conversion/edit application + `formatting.rs` manual and save-time formatting); `app/editor_view/lsp_overlays.rs`
+only paints popups and consumes navigation keys. Process spawning/cleanup for
+language servers goes through `crate::process`, never ad hoc in UI code.
 
 ### `src/syntax/` — language support
 
@@ -259,6 +295,10 @@ When splitting:
 | Text editing model | `editor` | Import `egui`, `app` or workspace code. |
 | Workspace scanning/search/replace/ops | `workspace` | Depend on rendering/UI state. |
 | Process execution & cancellation | `tasks` (`process`/`runner`) | Be implemented ad hoc in `app`. |
+| Shared process-tree ownership | `process.rs` | Depend on UI or domain types. |
+| LSP transport, protocol & sessions | `lsp` (`client`, `service`, `protocol`) | Import `egui`/`app`, render popups, or spawn servers without `process`. |
+| LSP app coordination & UI state | `app::lsp` (`mod.rs`, `edits.rs`) | Implement protocol/framing or duplicate coordinate math. |
+| LSP overlays & inline diagnostics | `app::editor_view` (`lsp_overlays.rs`, `render.rs`, `chrome.rs`) | Send LSP requests or edit text beyond calling `app::lsp` helpers. |
 | Configuration & persistence | `config` (`app::settings/session` coordinate writes) | Hide load/save failures. |
 | Git operations | `git` | Render UI. |
 | Syntax processing | `syntax` | Depend on `app`/`egui`. |
@@ -293,7 +333,8 @@ regex capture semantics.
 
 ### Process lifecycle
 
-Process management lives in `tasks::process` and must cover:
+Process-tree ownership lives in the shared `src/process.rs` (`ProcessTree`).
+Task and language-server management build on it and must cover:
 
 - process creation and streaming stdout/stderr,
 - monitoring and exit-status reporting,
@@ -306,6 +347,40 @@ Process management lives in `tasks::process` and must cover:
 Platform-specific spawning/termination is isolated behind `cfg` with a shared
 interface. Task configuration format and event semantics are unchanged by this
 layer.
+
+Language servers (`lsp::client`) use the same tree container at spawn time and
+tear it down on shutdown/drop; stderr is drained so a chatty server cannot block
+on a full pipe. `LspService` owns server lifetime and is shut down before the
+app exits.
+
+### Language Server Protocol rules
+
+- LSP positions are negotiated-encoding code units (UTF-16 by default); **all**
+  conversion between them and editor `Position`s lives in `app/lsp/edits.rs`.
+  Never convert coordinates in UI painting code.
+- Workspace roots are canonicalised in `LspService::new`/`update_settings`;
+  `rootUri`, server cwd and document URIs derive from that canonical root, so a
+  relative workspace path resolves the same way as an absolute one.
+- Text edits from the server (formatting, completion, additional imports) are
+  applied through `edits.rs` as one undoable document replacement; snippet
+  syntax is flattened because the client advertises `snippetSupport: false`.
+- `app::lsp` sends full-text `didChange` notifications, debounced; flush before
+  any request or save. Untitled buffers have no file URI and are not sent.
+- Requests retry transient `ContentModified` (`-32801`) errors up to twice
+  (80 ms / 120 ms backoff) in `client::request`; other RPC errors and timeouts
+  are returned unchanged. Intentional shutdown/close stops retries.
+- Diagnostics are stored for open documents only, applied inside
+  `poll_events`, and cleared when a document closes or its server crashes. A
+  crash keeps the server's `Failed` slot and open-document tracking (no
+  auto-restart); `restart()` or a settings/root change clears it. Intentional
+  teardown clears slots and emits no `ServerExited`.
+- Server failures are surfaced (status list/toast); there is no silent
+  auto-restart. `Restart Language Servers` and settings changes are explicit
+  restarts.
+- The service is configured from `settings.json` (`lsp_enabled`,
+  `lsp_format_on_save`, `lsp_servers`); per-language overrides use language ids
+  from `lsp::server` (e.g. `rust`, `typescript`, `python`), and an empty
+  `command` explicitly disables that language.
 
 ### Other rules
 
@@ -332,6 +407,9 @@ layer.
 | New file operation | `workspace::operations`; UI trigger in `app::explorer`; command handler in `app::dispatch`. |
 | New external-change policy | `workspace::watch` decision + `app::workspace_sync` application. |
 | New task capability | `tasks::config`/`runner`/`process`; UI in `app::output`, picker in `app::palette`. |
+| New language server mapping / language id | `lsp::server` (candidate table + language-id detection); users override via `settings.json` `lsp_servers`. |
+| New LSP capability | `lsp::protocol` types → `lsp::client`/`service` request → `app::lsp` command/state → `app::editor_view` UI. |
+| LSP popup/overlay UI | `app::editor_view::lsp_overlays`; diagnostics painting in `render.rs`; header chip in `chrome.rs`. |
 | New git operation | `git` backend; UI in `app::git_view`/`diff_view`; command in `app::commands`. |
 | New setting | `config::Settings` (+ persistence in `app::settings`); render in `app::dialogs`/settings dialog. |
 | New panel/palette/dialog | New cohesive submodule under `app::explorer`/`palette`/`dialogs`/`chrome`; do not extend an oversized file. |
@@ -387,6 +465,9 @@ touches):
 - External file-change detection (clean auto-reload, dirty conflict).
 - Saving and restoring sessions and recovery drafts.
 - Running tasks and cancelling them (including child processes).
+- Language servers: diagnostics, completion, hover, go-to-definition, format
+  document / format on save, server restart and disable, missing-server
+  fallback, and shutdown with no orphaned server processes.
 - Git operations and diff viewing.
 - Unicode text positions and selections (tabs, wide chars, combining marks).
 - CRLF and LF line endings, BOM handling.
@@ -415,5 +496,10 @@ the actual code revealed better boundaries:
   parsing); `app::explorer::settings_panel` owns the sidebar settings UI while
   `app::settings` owns preference state and persistence.
 - Process-tree cleanup and atomic replacement are implemented as documented in
-  §7, with platform code isolated in `tasks::process` and
-  `workspace::replace` respectively.
+  §7. Process-tree ownership was extracted into the shared `src/process.rs` for
+  both tasks and language servers; platform-specific replacement code lives in
+  `workspace::replace`.
+- The LSP client (`src/lsp/`, `app/lsp/`) was added after the original review;
+  its boundary follows the same standards: domain protocol/transport/session
+  code is UI-free, application coordination owns syncing and edit conversion,
+  and UI modules only paint/consume input.

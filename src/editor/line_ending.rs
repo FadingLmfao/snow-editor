@@ -54,7 +54,7 @@ impl LineEnding {
 /// This is the LF normalisation that [`crate::editor::Document`] applies when
 /// loading, pasting, inserting and replacing text. Kept here so detection and
 /// normalisation stay together and no other module re-implements the rule.
-pub(super) fn normalize_newlines(text: &str) -> String {
+pub fn normalize_newlines(text: &str) -> String {
     if !text.contains('\r') {
         return text.to_owned();
     }

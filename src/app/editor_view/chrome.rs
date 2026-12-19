@@ -17,7 +17,16 @@ use crate::syntax::Language;
 use crate::ui::icons::{Icon, IconStyle, paint_icon};
 use crate::ui::theme::{Palette, medium, mono, sans, with_alpha};
 
+use super::diagnostics::{choose_diagnostic_chip, diagnostic_chip_labels};
 use super::display_column_for_source;
+
+/// Gap between the header diagnostics chip and the metadata cluster to its
+/// right.
+const DIAGNOSTIC_CHIP_GAP: f32 = 10.0;
+/// Horizontal padding around the diagnostics chip label (10px each side).
+const DIAGNOSTIC_CHIP_PADDING: f32 = 20.0;
+/// Alert icon glyph plus the gap before the label.
+const DIAGNOSTIC_CHIP_ICON_EXTENT: f32 = 17.0;
 
 // -------------------------------------------------------------------------
 // Editor card: document header and footer
@@ -377,9 +386,17 @@ impl SnowApp {
         else {
             return;
         };
+        // `(errors, warnings)` for the header problem chip. Read before the
+        // header geometry so the chip can reserve space beside the metadata.
+        let (errors, warnings) = self
+            .tabs
+            .get(index)
+            .map(|tab| self.lsp.diagnostic_counts_for(tab))
+            .unwrap_or((0, 0));
 
         let painter = ui.painter().with_clip_rect(rect);
         let mut disk_conflict_clicked = false;
+        let mut diagnostics_clicked = false;
         let center_y = rect.center().y;
         let right_edge = rect.right() - 14.0;
 
@@ -411,7 +428,87 @@ impl SnowApp {
             pos2(cursor_right - indent_w, center_y - 11.0),
             vec2(indent_w, 22.0),
         );
-        let meta_left = indent_rect.left();
+        let mut meta_left = indent_rect.left();
+
+        // Diagnostics chip: a compact, clickable problem summary placed left of
+        // the metadata cluster. It is tried full-size with the alert icon, then
+        // without the icon, then shortened; when even the shortest form does not
+        // fit, it is hidden and the header keeps its normal title/path layout.
+        if let Some(labels) = diagnostic_chip_labels(errors, warnings) {
+            let color = if errors > 0 {
+                palette.rose
+            } else {
+                palette.amber
+            };
+            let full_galley = painter.layout_no_wrap(labels.full.clone(), sans(10.0), color);
+            let short_galley = painter.layout_no_wrap(labels.short.clone(), sans(10.0), color);
+            // Keep room for the language badge, a readable title and the gap
+            // before the path.
+            let left_reserve = rect.left() + 46.0 + 96.0;
+            let available = (meta_left - DIAGNOSTIC_CHIP_GAP - left_reserve).max(0.0);
+            if let Some(fit) = choose_diagnostic_chip(
+                full_galley.size().x,
+                short_galley.size().x,
+                DIAGNOSTIC_CHIP_ICON_EXTENT,
+                DIAGNOSTIC_CHIP_PADDING,
+                available,
+            ) {
+                let label_galley = if fit.short { short_galley } else { full_galley };
+                let width = label_galley.size().x
+                    + DIAGNOSTIC_CHIP_PADDING
+                    + if fit.icon {
+                        DIAGNOSTIC_CHIP_ICON_EXTENT
+                    } else {
+                        0.0
+                    };
+                let chip_rect = Rect::from_min_size(
+                    pos2(meta_left - DIAGNOSTIC_CHIP_GAP - width, center_y - 10.0),
+                    vec2(width, 20.0),
+                );
+                meta_left = chip_rect.left();
+                let response = ui
+                    .interact(
+                        chip_rect,
+                        ui.make_persistent_id("editor-header-diagnostics"),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Go to next problem (F8) · click");
+                let hovered = response.hovered();
+                let fill = if response.is_pointer_button_down_on() {
+                    with_alpha(color, 0.26)
+                } else if hovered {
+                    with_alpha(color, 0.20)
+                } else {
+                    with_alpha(color, 0.11)
+                };
+                painter.rect_filled(chip_rect, CornerRadius::same(5), fill);
+                painter.rect_stroke(
+                    chip_rect,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0, with_alpha(color, 0.38)),
+                    StrokeKind::Inside,
+                );
+                let mut text_x = chip_rect.left() + 10.0;
+                if fit.icon {
+                    paint_icon(
+                        &painter,
+                        Rect::from_center_size(pos2(text_x + 6.0, center_y), Vec2::splat(12.0)),
+                        Icon::Alert,
+                        IconStyle::new(color).stroke(1.4),
+                    );
+                    text_x += DIAGNOSTIC_CHIP_ICON_EXTENT;
+                }
+                painter.galley(
+                    pos2(text_x, center_y - label_galley.size().y / 2.0),
+                    label_galley,
+                    Color32::PLACEHOLDER,
+                );
+                if response.clicked() {
+                    diagnostics_clicked = true;
+                }
+            }
+        }
 
         // Left: language badge, document title, dirty mark and parent path.
         let badge_rect =
@@ -551,6 +648,9 @@ impl SnowApp {
         } else if disk_conflict_clicked {
             self.request_revert_active_file();
             self.suppress_editor_input = true;
+        } else if diagnostics_clicked {
+            widgets::clear_text_focus(&ctx);
+            self.lsp_step_diagnostic(true);
         }
     }
 

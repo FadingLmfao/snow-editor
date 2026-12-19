@@ -60,6 +60,13 @@ pub enum CommandId {
     ShowGit,
     RefreshGit,
     ShowDiff,
+    GoToDefinition,
+    ShowHover,
+    TriggerCompletion,
+    FormatDocument,
+    NextDiagnostic,
+    PreviousDiagnostic,
+    RestartLanguageServers,
 }
 
 impl CommandId {
@@ -107,6 +114,13 @@ impl CommandId {
             Self::ShowGit => "show_git",
             Self::RefreshGit => "refresh_git",
             Self::ShowDiff => "show_diff",
+            Self::GoToDefinition => "go_to_definition",
+            Self::ShowHover => "show_hover",
+            Self::TriggerCompletion => "trigger_completion",
+            Self::FormatDocument => "format_document",
+            Self::NextDiagnostic => "next_diagnostic",
+            Self::PreviousDiagnostic => "previous_diagnostic",
+            Self::RestartLanguageServers => "restart_language_servers",
         }
     }
 }

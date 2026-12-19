@@ -13,13 +13,20 @@
 //! - `chrome` paints the editor card's tab strip, header and footer;
 //! - `render` lays out and paints the virtualized code surface;
 //! - `input` handles editor keyboard shortcuts and the find/replace overlay;
+//! - `lsp_overlays` paints the LSP completion and hover cards and consumes
+//!   their navigation keys; `hover_markdown` lays out hover prose/code and
+//!   `diagnostics` shares diagnostic projection and severity presentation with
+//!   the render pass and the header problem chip;
 //! - `geometry` owns editor layout metrics, hit testing and text-navigation
 //!   helpers; tab and display-column conversions delegate to the editor model's
 //!   `editor::position` boundary.
 
 mod chrome;
+mod diagnostics;
 mod geometry;
+mod hover_markdown;
 mod input;
+mod lsp_overlays;
 mod render;
 #[cfg(test)]
 mod tests;

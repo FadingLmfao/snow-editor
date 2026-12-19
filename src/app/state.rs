@@ -27,11 +27,12 @@ use super::diff_view::DiffView;
 use super::editor_view::{FindState, HighlightCache};
 use super::explorer::{ContextMenuState, ProjectSearchState};
 use super::git_view::GitState;
+use super::lsp::LspState;
 use super::output::TaskPanel;
 use super::palette::{Dialog, PaletteState};
 
 #[cfg(debug_assertions)]
-use super::fixture::FixtureScreenshot;
+use super::fixture::{FixtureLspAction, FixtureScreenshot};
 
 pub const TITLEBAR_HEIGHT: f32 = 44.0;
 pub const CONTENT_MARGIN: f32 = 12.0;
@@ -236,6 +237,7 @@ pub struct SnowApp {
     pub(super) git: GitState,
     pub(super) task: TaskPanel,
     pub(super) task_config: TaskConfig,
+    pub(super) lsp: LspState,
     pub(super) shortcut_editor: ShortcutEditorState,
     pub(super) toasts: Vec<Toast>,
     pub(super) status: Option<StatusMessage>,
@@ -258,6 +260,12 @@ pub struct SnowApp {
     pub(super) draft_write_failed: bool,
     #[cfg(debug_assertions)]
     pub(super) fixture_screenshot: Option<FixtureScreenshot>,
+    /// Debug-only: trigger an LSP interaction once the server is ready so
+    /// screenshots can capture diagnostics/hover/completion/formatting.
+    #[cfg(debug_assertions)]
+    pub(super) fixture_lsp: Option<FixtureLspAction>,
+    #[cfg(debug_assertions)]
+    pub(super) fixture_lsp_ready: Option<Instant>,
 }
 
 impl SnowApp {

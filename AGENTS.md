@@ -18,7 +18,7 @@ that way.
    lines** — create or extend a focused submodule and wire it through the
    parent's `mod.rs`.
 3. **Check the boundaries.** Domain modules (`workspace`, `editor`, `tasks`,
-   `git`, `syntax`, `config`) must not import `egui` or `crate::app`. Only
+   `lsp`, `git`, `syntax`, `config`) must not import `egui` or `crate::app`. Only
    `app` renders UI, and only the owning domain performs filesystem/process work.
 4. **Plan the interface.** Prefer the narrowest visibility that works:
    private → `pub(super)` → `pub(in crate::app)` → `pub` only for genuinely
@@ -44,8 +44,14 @@ that way.
   sync, then replace; clean up on failure and never leave the original
   truncated. See `docs/ARCHITECTURE.md` §7.
 - **Process safety.** Process spawning, monitoring, cancellation and descendant
-  cleanup belong in the process layer (`src/tasks/process.rs`), not in UI code.
-  Stop/drop must not leave orphaned descendants or blocked reader threads.
+  cleanup belong in the process layer (`src/process.rs` for tree ownership,
+  `src/tasks/process.rs` for tasks and `src/lsp/client/process.rs` for language
+  servers), not in UI code. Stop/drop must not leave orphaned descendants or
+  blocked reader threads.
+- **LSP conventions.** LSP coordinate conversion and text-edit application stay
+  in `src/app/lsp/edits.rs`; never convert LSP positions in UI painting code.
+  `src/lsp/` is protocol/session only (no egui/app), `app::lsp` owns syncing and
+  commands, and `editor_view::lsp_overlays` only renders/consumes keys.
 - **Tests.** Keep existing tests passing and add targeted tests for every safety
   fix, coordinate conversion or new module boundary you introduce.
 - **Docs.** Add a short module doc (`//!`) explaining a module's responsibility
@@ -82,7 +88,8 @@ cargo build --release   # when the change could affect packaging/startup
 Compilation alone is not proof: smoke-check the scenarios relevant to your
 change (open/switch workspace, create/rename/delete files, search/replace,
 external change detection, session restore, run/stop tasks, git/diff, Unicode
-positions and selection, CRLF/LF). The full checklist is in
+positions and selection, CRLF/LF, LSP diagnostics/completion/hover/definition/
+format-on-save). The full checklist is in
 `docs/ARCHITECTURE.md` §11.
 
 ## AI-assisted contributions

@@ -1,6 +1,6 @@
 //! Application settings: persistence to `settings.json`, theme switching,
-//! editor font/tab/indent options, auto-save toggle, sidebar visibility and
-//! opening the settings panel.
+//! editor font/tab/indent options, auto-save and language-server toggles,
+//! sidebar visibility and opening the settings panel.
 
 use std::time::Instant;
 
@@ -82,6 +82,41 @@ impl SnowApp {
                     "Auto-save enabled"
                 } else {
                     "Auto-save disabled"
+                },
+                StatusKind::Info,
+            );
+        }
+    }
+
+    /// Toggle language-server features. Enabling starts servers for the open
+    /// workspace; disabling stops them (the sync is owned by `app::lsp`).
+    pub(super) fn set_lsp_enabled(&mut self, enabled: bool) {
+        if self.settings.lsp_enabled != enabled {
+            self.settings.lsp_enabled = enabled;
+            self.persist_settings();
+            self.lsp_settings_changed();
+            self.push_status(
+                if enabled {
+                    "Language servers enabled"
+                } else {
+                    "Language servers disabled"
+                },
+                StatusKind::Info,
+            );
+        }
+    }
+
+    /// Toggle format-on-save. The flag is read when a save runs, so no server
+    /// restart is required; only the persisted preference changes.
+    pub(super) fn set_lsp_format_on_save(&mut self, enabled: bool) {
+        if self.settings.lsp_format_on_save != enabled {
+            self.settings.lsp_format_on_save = enabled;
+            self.persist_settings();
+            self.push_status(
+                if enabled {
+                    "Format on save enabled"
+                } else {
+                    "Format on save disabled"
                 },
                 StatusKind::Info,
             );

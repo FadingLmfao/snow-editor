@@ -325,6 +325,12 @@ pub(super) fn command_icon(definition: &CommandDef) -> Icon {
         ShowGit => Icon::Branch,
         RefreshGit => Icon::Refresh,
         ShowDiff => Icon::Diff,
+        GoToDefinition => Icon::ArrowRight,
+        ShowHover => Icon::Info,
+        TriggerCompletion => Icon::Symbol,
+        FormatDocument => Icon::Edit,
+        NextDiagnostic | PreviousDiagnostic => Icon::Alert,
+        RestartLanguageServers => Icon::Refresh,
     }
 }
 

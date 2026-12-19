@@ -310,6 +310,55 @@ pub const COMMANDS: &[CommandDef] = &[
         shortcut: "",
         keywords: "diff changes compare patch git file",
     },
+    CommandDef {
+        id: CommandId::GoToDefinition,
+        label: "Go to Definition",
+        category: "Language",
+        shortcut: "F12",
+        keywords: "lsp jump declaration symbol navigate type",
+    },
+    CommandDef {
+        id: CommandId::ShowHover,
+        label: "Show Hover Information",
+        category: "Language",
+        shortcut: "Ctrl+Shift+I",
+        keywords: "lsp documentation docs type info quick tooltip",
+    },
+    CommandDef {
+        id: CommandId::TriggerCompletion,
+        label: "Trigger Completion",
+        category: "Language",
+        shortcut: "Ctrl+Space",
+        keywords: "lsp autocomplete suggest intellisense suggestions",
+    },
+    CommandDef {
+        id: CommandId::FormatDocument,
+        label: "Format Document",
+        category: "Language",
+        shortcut: "Shift+Alt+F",
+        keywords: "lsp beautify rustfmt prettier indent style",
+    },
+    CommandDef {
+        id: CommandId::NextDiagnostic,
+        label: "Go to Next Problem",
+        category: "Language",
+        shortcut: "F8",
+        keywords: "lsp diagnostic error warning problem next",
+    },
+    CommandDef {
+        id: CommandId::PreviousDiagnostic,
+        label: "Go to Previous Problem",
+        category: "Language",
+        shortcut: "Shift+F8",
+        keywords: "lsp diagnostic error warning problem previous",
+    },
+    CommandDef {
+        id: CommandId::RestartLanguageServers,
+        label: "Restart Language Servers",
+        category: "Language",
+        shortcut: "",
+        keywords: "lsp reload server restart reset",
+    },
 ];
 
 #[cfg(test)]
@@ -381,6 +430,13 @@ mod tests {
             CommandId::ShowGit,
             CommandId::RefreshGit,
             CommandId::ShowDiff,
+            CommandId::GoToDefinition,
+            CommandId::ShowHover,
+            CommandId::TriggerCompletion,
+            CommandId::FormatDocument,
+            CommandId::NextDiagnostic,
+            CommandId::PreviousDiagnostic,
+            CommandId::RestartLanguageServers,
         ];
         let catalogue: HashSet<CommandId> =
             COMMANDS.iter().map(|definition| definition.id).collect();

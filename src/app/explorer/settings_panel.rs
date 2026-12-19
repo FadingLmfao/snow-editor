@@ -1,5 +1,5 @@
-//! The sidebar's Settings segment: theme picker, editor preferences and
-//! workspace shortcut.
+//! The sidebar's Settings segment: theme picker, editor preferences,
+//! language-server controls and workspace shortcut.
 //!
 //! Applying a change is delegated to `SnowApp` setters so persistence and live
 //! theme updates stay in the application core; this module only renders the
@@ -10,6 +10,7 @@ use eframe::egui::{
     StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+use crate::app::lsp::LspStatusTone;
 use crate::app::palette::Dialog;
 use crate::app::widgets::{self, ButtonKind};
 use crate::app::{SnowApp, displayable_path};
@@ -30,6 +31,9 @@ impl SnowApp {
             TabWidth(usize),
             Spaces(bool),
             AutoSave(bool),
+            LspEnabled(bool),
+            LspFormatOnSave(bool),
+            LspRestart,
             Shortcuts,
             OpenFolder,
         }
@@ -40,6 +44,9 @@ impl SnowApp {
         let tab_width = self.settings.tab_width;
         let insert_spaces = self.settings.insert_spaces;
         let auto_save = self.settings.auto_save;
+        let lsp_enabled = self.settings.lsp_enabled;
+        let lsp_format_on_save = self.settings.lsp_format_on_save;
+        let lsp_statuses = self.lsp_status_lines();
         let workspace_name = self
             .workspace
             .as_ref()
@@ -77,6 +84,53 @@ impl SnowApp {
                             galley,
                             Color32::PLACEHOLDER,
                         );
+                    };
+                    let toggle_row = |ui: &mut Ui,
+                                      label: &str,
+                                      id: &str,
+                                      checked: bool,
+                                      label_color: Color32,
+                                      hover: &str|
+                     -> bool {
+                        let (row_rect, _) =
+                            ui.allocate_exact_size(vec2(row_width, 36.0), Sense::hover());
+                        let painter = ui.painter();
+                        painter.text(
+                            pos2(row_rect.left() + 16.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            label,
+                            sans(12.0),
+                            label_color,
+                        );
+                        let switch_rect = Rect::from_center_size(
+                            pos2(row_rect.right() - pad - 18.0, row_rect.center().y),
+                            vec2(36.0, 20.0),
+                        );
+                        let response = ui
+                            .interact(switch_rect, Id::new(id), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(hover);
+                        let track = if checked {
+                            palette.accent
+                        } else {
+                            palette.active
+                        };
+                        painter.rect_filled(switch_rect, CornerRadius::same(10), track);
+                        let knob_x = if checked {
+                            switch_rect.right() - 10.0
+                        } else {
+                            switch_rect.left() + 10.0
+                        };
+                        painter.circle_filled(
+                            pos2(knob_x, switch_rect.center().y),
+                            7.0,
+                            if checked {
+                                palette.overlay
+                            } else {
+                                palette.text_muted
+                            },
+                        );
+                        response.clicked()
                     };
 
                     spacer(ui, 8.0);
@@ -370,6 +424,129 @@ impl SnowApp {
                         }
                     }
                     spacer(ui, 18.0);
+                    section_label(ui, 26.0, "LANGUAGE SERVERS");
+                    if toggle_row(
+                        ui,
+                        "Language servers",
+                        "settings-lsp-enabled",
+                        lsp_enabled,
+                        palette.text,
+                        "Automatically start language servers detected on PATH for the files you edit. Add or override servers per language under `lsp_servers` in settings.json.",
+                    ) {
+                        action = Some(SettingsAction::LspEnabled(!lsp_enabled));
+                    }
+                    if toggle_row(
+                        ui,
+                        "Format on save",
+                        "settings-lsp-format-on-save",
+                        lsp_format_on_save,
+                        if lsp_enabled {
+                            palette.text
+                        } else {
+                            palette.text_muted
+                        },
+                        "Format the document with its language server before saving (when supported).",
+                    ) {
+                        action = Some(SettingsAction::LspFormatOnSave(!lsp_format_on_save));
+                    }
+                    spacer(ui, 4.0);
+                    if lsp_statuses.is_empty() {
+                        let message = if lsp_enabled {
+                            "No language servers detected. Install one on PATH or configure `lsp_servers` in settings.json."
+                        } else {
+                            "Language servers are off."
+                        };
+                        let galley = ui.painter().layout(
+                            message.to_owned(),
+                            sans(10.5),
+                            palette.text_faint,
+                            row_width - 32.0,
+                        );
+                        let (row_rect, _) = ui.allocate_exact_size(
+                            vec2(row_width, galley.size().y + 14.0),
+                            Sense::hover(),
+                        );
+                        ui.painter().galley(
+                            pos2(row_rect.left() + 16.0, row_rect.top() + 7.0),
+                            galley,
+                            Color32::PLACEHOLDER,
+                        );
+                    } else {
+                        for status in &lsp_statuses {
+                            let (row_rect, response) = ui.allocate_exact_size(
+                                vec2(row_width, 26.0),
+                                Sense::hover(),
+                            );
+                            let tone_color = match status.tone {
+                                LspStatusTone::Ready => palette.green,
+                                LspStatusTone::Busy => palette.amber,
+                                LspStatusTone::Error => palette.rose,
+                                LspStatusTone::Muted => palette.text_faint,
+                            };
+                            let painter = ui.painter();
+                            painter.circle_filled(
+                                pos2(row_rect.left() + 22.0, row_rect.center().y),
+                                3.5,
+                                tone_color,
+                            );
+                            let language = painter.layout_no_wrap(
+                                status.language.clone(),
+                                medium(11.0),
+                                palette.text,
+                            );
+                            let language_x = row_rect.left() + 34.0;
+                            let language_width = language.size().x;
+                            painter.galley(
+                                pos2(language_x, row_rect.center().y - language.size().y / 2.0),
+                                language,
+                                Color32::PLACEHOLDER,
+                            );
+                            let detail_x = language_x + language_width + 8.0;
+                            let detail_width = (row_rect.right() - pad - detail_x).max(0.0);
+                            if detail_width > 12.0 {
+                                let detail = widgets::truncated_galley(
+                                    ui.ctx(),
+                                    &status.detail,
+                                    sans(10.0),
+                                    palette.text_faint,
+                                    detail_width,
+                                );
+                                painter.galley(
+                                    pos2(detail_x, row_rect.center().y - detail.size().y / 2.0),
+                                    detail,
+                                    Color32::PLACEHOLDER,
+                                );
+                            }
+                            let full = if status.detail.is_empty() {
+                                status.language.clone()
+                            } else {
+                                format!("{} — {}", status.language, status.detail)
+                            };
+                            let _ = response.on_hover_text(format!(
+                                "{full}\nConfigure overrides under `lsp_servers` in settings.json."
+                            ));
+                        }
+                    }
+                    spacer(ui, 6.0);
+                    {
+                        let (row_rect, _) =
+                            ui.allocate_exact_size(vec2(row_width, 38.0), Sense::hover());
+                        let button_rect = row_rect.shrink2(vec2(pad, 2.0));
+                        if widgets::button(
+                            ui,
+                            "settings-lsp-restart",
+                            button_rect,
+                            "Restart language servers",
+                            Some(Icon::Refresh),
+                            ButtonKind::Secondary,
+                            palette,
+                        )
+                        .clicked()
+                        {
+                            action = Some(SettingsAction::LspRestart);
+                        }
+                    }
+                    spacer(ui, 18.0);
                     section_label(ui, 26.0, "WORKSPACE");
                     {
                         let (row_rect, _) =
@@ -455,6 +632,9 @@ impl SnowApp {
             Some(SettingsAction::TabWidth(width)) => self.set_tab_width(width),
             Some(SettingsAction::Spaces(spaces)) => self.set_insert_spaces(spaces),
             Some(SettingsAction::AutoSave(enabled)) => self.set_auto_save(enabled),
+            Some(SettingsAction::LspEnabled(enabled)) => self.set_lsp_enabled(enabled),
+            Some(SettingsAction::LspFormatOnSave(enabled)) => self.set_lsp_format_on_save(enabled),
+            Some(SettingsAction::LspRestart) => self.restart_language_servers(),
             Some(SettingsAction::Shortcuts) => {
                 self.shortcut_editor = Default::default();
                 self.dialog = Some(Dialog::Shortcuts);

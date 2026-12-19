@@ -111,8 +111,10 @@ impl SnowApp {
         if index >= self.tabs.len() {
             return;
         }
+        let tab_id = self.tabs[index].id;
         let was_active = self.active_tab == Some(index);
         self.tabs.remove(index);
+        self.lsp_close_tab(tab_id);
         match self.active_tab {
             Some(active) if self.tabs.is_empty() => {
                 self.active_tab = None;
@@ -252,12 +254,18 @@ impl SnowApp {
     }
 
     pub(super) fn save_tab(&mut self, index: usize) -> Result<(), String> {
-        let Some(tab) = self.tabs.get_mut(index) else {
+        let Some(tab) = self.tabs.get(index) else {
             return Err("That editor tab is no longer open.".to_owned());
         };
         if tab.doc.path().is_none() {
             return Err("This file has not been saved yet.".to_owned());
         }
+        // Format with the language server before writing when enabled; a
+        // failure/timeout falls back to saving the current text unchanged.
+        self.lsp_format_before_save(index);
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return Err("That editor tab is no longer open.".to_owned());
+        };
         match tab.doc.save() {
             Ok(()) => {
                 let name = tab.title.clone();
@@ -267,6 +275,7 @@ impl SnowApp {
                 if let Some(path) = saved_path {
                     self.update_tree_watch_parent(&path);
                 }
+                self.lsp_on_saved(index);
                 self.push_status(format!("Saved {name}"), StatusKind::Success);
                 // On-disk contents changed: any visible project-search hits are
                 // now potentially stale, so let the worker re-run.
@@ -374,6 +383,7 @@ impl SnowApp {
         tab.bracket_cache = None;
         tab.disk_stamp = tab.doc.path().and_then(FileStamp::read);
         tab.disk_conflict = false;
+        self.lsp_resync_tab(tab_id);
         self.push_status(format!("Reverted {title}"), StatusKind::Success);
         self.request_git_refresh();
         Ok(())
@@ -391,6 +401,7 @@ impl SnowApp {
             .path()
             .map(Path::to_path_buf)
             .ok_or_else(|| "This document has never been saved.".to_owned())?;
+        let tab_id = tab.id;
         let language = tab.language;
         let old_cursor = tab.doc.cursor();
         let mut document = Document::from_path(&path).map_err(|error| error.to_string())?;
@@ -407,6 +418,7 @@ impl SnowApp {
         tab.bracket_cache = None;
         tab.disk_stamp = FileStamp::read(&path);
         tab.disk_conflict = false;
+        self.lsp_resync_tab(tab_id);
         Ok(())
     }
 
@@ -458,6 +470,9 @@ impl SnowApp {
             self.push_toast(ToastKind::Error, message);
             return SaveOutcome::Failed;
         }
+        // Untitled documents have no LSP URI yet; existing files format before
+        // being written under their new name.
+        self.lsp_format_before_save(index);
         let Some(tab) = self.tabs.get_mut(index) else {
             return SaveOutcome::Failed;
         };
@@ -484,6 +499,7 @@ impl SnowApp {
             self.reveal_in_tree(&canonical);
             self.start_refresh();
         }
+        self.lsp_on_saved(index);
         self.persist_session();
         self.flush_drafts_now();
         let name = self

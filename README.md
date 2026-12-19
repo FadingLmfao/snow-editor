@@ -56,6 +56,14 @@ Snow Editor features a minimal, floating-window design with two carefully design
 |---|
 | ![Git diff](docs/screenshots/git-diff.png) |
 
+| Diagnostics | Completion |
+|---|---|
+| ![Diagnostics](docs/screenshots/lsp-diagnostics.png) | ![Completion](docs/screenshots/lsp-completion.png) |
+
+| Hover | Language Servers |
+|---|---|
+| ![Hover](docs/screenshots/lsp-hover.png) | ![Language servers](docs/screenshots/lsp-settings.png) |
+
 ---
 
 ## Features
@@ -72,6 +80,15 @@ Snow Editor already includes a range of tools for everyday development.
 - Matching bracket highlighting with a cached pair lookup.
 - Line numbers, current-line highlight and indentation guides.
 - Go to Symbol (`Ctrl + T` or `@` in the palette) with a heuristic outline for Rust, JavaScript/TypeScript, Python, C-like languages, Shell, TOML and Markdown.
+
+**Language Intelligence (LSP)**
+- Built-in Language Server Protocol client with lazy per-workspace server startup, auto-detected servers on `PATH` and per-language overrides in `settings.json`.
+- Inline diagnostics (squiggles, gutter dots, hover messages, header error/warning counts) with `F8` / `Shift + F8` next/previous problem navigation.
+- Code completion (`Ctrl + Space` or the server's trigger characters) with keyboard/click selection; accepting applies the server's text edit and additional edits such as imports as one undo step.
+- Hover information on pointer dwell or `Ctrl + Shift + I`, rendering markdown headings, inline code and code blocks alongside any diagnostics at the token.
+- Go to definition with `F12` or `Ctrl + Click`, including cross-file jumps.
+- Format Document (`Shift + Alt + F`) and format-on-save (on by default; toggle in Settings), with a safe fallback that saves unformatted content if formatting is unavailable or slow.
+- Language-server status and restart control in Settings → Language Servers; untitled buffers are synced after their first save.
 
 **Workspace Management**
 - Built-in file explorer with create, rename and delete for files and folders.
@@ -120,6 +137,11 @@ Snow Editor already includes a range of tools for everyday development.
 | Show diff for active file | Command palette → `Git: Show Diff for Active File` |
 | Show files / Git | `Ctrl + Shift + E` / `Ctrl + Shift + G` |
 | Toggle sidebar / theme | `Ctrl + B` / `Ctrl + Alt + T` |
+| Go to definition | `F12` or `Ctrl + Click` |
+| Trigger completion | `Ctrl + Space` |
+| Show hover information | `Ctrl + Shift + I` |
+| Format document | `Shift + Alt + F` |
+| Next / previous problem | `F8` / `Shift + F8` |
 
 The in-app Keyboard Shortcuts sheet is the full, rebindable reference.
 
@@ -143,6 +165,95 @@ Add a `tasks.json` file at the workspace root (or `.snow/tasks.json`):
 - `cwd` (or VS Code-style `options.cwd`) is optional and must resolve to a directory inside the workspace.
 - Tasks load when the workspace opens or refreshes. Open the command palette and choose **Run Workspace Task…**, or bind a shortcut to it from the Keyboard Shortcuts sheet (it appears there as “Run workspace task”).
 - The included `samples/atlas/tasks.json` has runnable examples.
+
+---
+
+## Language Servers (LSP)
+
+Snow Editor includes a built-in Language Server Protocol client. Servers are
+auto-detected on `PATH` and started lazily for the workspace the first time a
+matching file is opened.
+
+| Language | Language id | Auto-detected server |
+|---|---|---|
+| Rust | `rust` | `rust-analyzer` |
+| JavaScript / JSX | `javascript`, `javascriptreact` | `typescript-language-server --stdio` |
+| TypeScript / TSX | `typescript`, `typescriptreact` | `typescript-language-server --stdio` |
+| Python | `python` | `pyright-langserver --stdio` or `pylsp` |
+| Go | `go` | `gopls` |
+| C / C++ | `c`, `cpp` | `clangd` |
+| Lua | `lua` | `lua-language-server` |
+| Shell | `shellscript` | `bash-language-server start` |
+| JSON | `json` | `vscode-json-language-server --stdio` |
+| CSS / SCSS / LESS | `css` | `vscode-css-language-server --stdio` |
+| HTML | `html` | `vscode-html-language-server --stdio` |
+| YAML | `yaml` | `yaml-language-server --stdio` |
+| TOML | `toml` | `taplo lsp stdio` |
+| Markdown | `markdown` | `marksman server` |
+
+Java, C#, Kotlin, Swift and Zig have no built-in auto-detection; configure an
+override for them. Install the server and make sure it is on `PATH` (or use an
+absolute command in `settings.json`).
+
+**What the client provides**
+
+- **Diagnostics** — inline squiggles and gutter dots from
+  `textDocument/publishDiagnostics`; hover a diagnostic for its message; the
+  editor header shows error/warning counts; `F8` / `Shift + F8` jump to the
+  next/previous problem in the active file.
+- **Completion** — `Ctrl + Space` or automatic triggering on the server's
+  trigger characters (for example `.` and `:` in Rust). Navigate with
+  Up/Down/PageUp/PageDown, accept with `Enter`/`Tab` or a click, dismiss with
+  `Esc`. Accepting applies the server's `textEdit` (or inserts at the caret)
+  plus any additional edits as one undo step.
+- **Hover** — rest the pointer on a token for ~450 ms or press `Ctrl + Shift + I`
+  at the caret. Markdown prose and fenced code blocks render in a floating
+  card, with diagnostics at the token shown above the server hover.
+- **Go to definition** — `F12` at the caret or `Ctrl + Click` on a token; opens
+  the target file and selects the definition range.
+- **Formatting** — **Format Document** (`Shift + Alt + F`) and format-on-save
+  (enabled by default; toggle in Settings → Language Servers). Formatting runs
+  before the explicit save is written; if the server is unavailable or takes
+  longer than ~450 ms, the file is saved unformatted instead of failing.
+- Manual formatting skips outdated results if the document changes while the server is responding.
+- **Server management** — Settings → Language Servers lists detected servers
+  with live status and has **Language servers** / **Format on save** toggles
+  plus **Restart language servers**; **Restart Language Servers** is also a
+  command-palette action. Server failures are reported in the status list and
+  as toasts, and are never silently auto-restarted.
+- Transient `ContentModified` (`-32801`) request errors are retried up to twice
+  with 80 ms / 120 ms backoff before being surfaced; ordinary RPC errors and
+  timeouts are never retried, and shutdown/close cancels pending retries.
+
+**Configuration** (`settings.json`)
+
+```json
+{
+  "lsp_enabled": true,
+  "lsp_format_on_save": true,
+  "lsp_servers": {
+    "rust": { "command": "rust-analyzer", "args": [] },
+    "python": { "command": "pylsp", "args": [] },
+    "java": { "command": "jdtls", "args": [] }
+  }
+}
+```
+
+- `lsp_enabled` (default `true`) turns the whole client on/off; no servers are
+  started while it is off.
+- `lsp_format_on_save` (default `true`) controls formatting before explicit
+  saves (Save, Save As, Save All, close-and-save). Auto-save never formats.
+- `lsp_servers` is keyed by language id. `command` may be a name on `PATH` or an
+  absolute path; `args` is optional and passed directly (no shell). An override
+  wins over auto-detection. Set `"command": ""` to disable a language
+  explicitly.
+- One server is started per language per workspace, rooted at the open folder
+  (or the file's own folder when no workspace is open). Server stderr is
+  drained and its tail is included in failure messages.
+- Untitled buffers have no file URI: diagnostics, completion, hover,
+  definition and formatting become available after the file has been saved.
+- Syntax highlighting, Go to Symbol and bracket matching are built-in and work
+  without a language server.
 
 ---
 
@@ -238,15 +349,19 @@ The `src/` folder is organised by domain rather than as flat files:
 src/
   main.rs         Native window setup and CLI argument parsing
   lib.rs          Library root and public module declarations
+  process.rs      Shared process-tree ownership (Job Objects / process groups)
   app/            Egui shell split by responsibility: state, tabs, session,
                   settings, workspace_sync, dispatch, commands/ (catalogue and
                   shortcuts), dialogs/, palette/, explorer/, editor_view/,
-                  chrome/, output, git_view, diff_view, widgets, fixture
+                  chrome/, output, git_view, diff_view, widgets, fixture,
+                  lsp/ (LSP coordination and edit conversion)
   editor/         Document model, buffer, positions/conversions, selection,
                   line endings, undo/redo and in-file search
   git/            Git status/stage/commit backend and unified diff parser
   tasks/          tasks.json config/resolution, runner, process-tree lifecycle
                   and output streaming
+  lsp/            Language Server Protocol client: JSON-RPC transport, protocol
+                  types, server registry and per-workspace session service
   workspace/      Indexing/fuzzy match, project search, atomic replace,
                   filesystem operations and external-change watchers
   config/         Settings persistence, recent files/session and draft recovery
@@ -278,11 +393,9 @@ However, Snow Editor is not yet intended to be a complete replacement for more e
 Some larger features are still planned for the future:
 
 - Extension system.
-- Language Server Protocol (LSP) support.
-- Intelligent code completion.
 - Integrated terminal.
 - Debugger integration.
-- Code formatting and linting integrations.
+- Additional formatter/linter integrations beyond LSP formatting.
 - Multi-cursor editing.
 
 These are potential areas of future development rather than promises of specific release dates.
@@ -314,10 +427,10 @@ Keep this checklist updated as work lands.
 - [x] Save All and Revert File from Disk (with confirmation).
 - [x] Click-to-rebind keyboard shortcuts, conflict detection, `Reset all` and persisted `keybindings` settings.
 - [x] Documentation screenshots refreshed for the current UI.
+- [x] LSP client: diagnostics, completion, hover, go-to-definition, format document and format-on-save, with auto-detected servers, settings overrides, status/restart UI and `F8`/`F12`/`Ctrl+Space`/`Shift+Alt+F` bindings.
 
 **Planned / next**
 - [ ] Extension API and third-party plugins.
-- [ ] LSP client: diagnostics, completion, hover, go-to-definition and format-on-save.
 - [ ] Integrated terminal with a PTY and prepared stdin tasks.
 - [ ] Debugger integration (DAP) and breakpoints.
 - [ ] Multi-cursor editing and column selection.
@@ -325,7 +438,7 @@ Keep this checklist updated as work lands.
 - [ ] Git branch switching, hunk staging, commit history and push/pull.
 - [ ] Inline conflict resolution/merge view for external changes.
 - [ ] Replace preview with per-match selection and cross-file undo.
-- [ ] Formatter and linter integrations.
+- [ ] Additional formatter and linter integrations beyond LSP formatting.
 - [ ] User themes/theme editor and per-workspace settings.
 - [ ] Keybinding profiles, import/export and a discoverable unbind action.
 - [ ] Test/CI hardening and Linux/macOS verification.
@@ -344,7 +457,8 @@ Keep this checklist updated as work lands.
 - Toggle Line Comment supports languages with line comments (`//` or `#`); HTML, CSS, JSON, Markdown and Plain Text report that they are unsupported.
 - Session restore reopens saved documents only; unsaved Untitled buffers are restored separately from recovery drafts (`drafts.json`), which are disabled by `--no-restore`.
 - Shortcut rebinding covers commands listed in the Keyboard Shortcuts sheet; custom overrides are saved in `settings.json`.
-- No extension system, LSP, debugger, terminal, multi-cursor, branch switching or push/pull yet.
+- Language servers are configured globally in `settings.json` (`lsp_servers`); there is no per-workspace LSP config file or GUI for server commands yet. One server per language per workspace is started, lazily on the first matching file; untitled buffers are not synced, and a crashed server is not auto-restarted (use **Restart Language Servers**). Document sync is full-text (debounced), completion snippets are flattened to plain text (`snippetSupport: false`), and formatting during save waits at most ~450 ms before falling back to saving unformatted content. Diagnostics are the pushed `publishDiagnostics` set for files the server has been told about (open documents); there is no problems panel, rename/refactor, signature help, code actions or pull diagnostics yet. Java, C#, Kotlin, Swift and Zig require a manual server override. The editor expects the server to speak LSP over stdio and honour UTF-16 positions (UTF-8/UTF-32 encodings are converted, but not exercised by built-in auto-detection).
+- No extension system, debugger, integrated terminal, multi-cursor, branch switching or push/pull yet.
 
 ---
 
