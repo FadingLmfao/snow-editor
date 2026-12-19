@@ -158,7 +158,19 @@ fn render_editor(
                 if let Some(pointer) = pointer {
                     let hit = hit_test(ui, tab, &layout, origin, pointer);
                     let mut used_pointer = false;
-                    if command_click
+                    let alt = ui.input(|input| input.modifiers.alt);
+                    if alt && shift && (response.drag_started() || response.dragged()) {
+                        let anchor = ui
+                            .input(|input| input.pointer.press_origin())
+                            .map(|pointer| hit_test(ui, tab, &layout, origin, pointer).position)
+                            .unwrap_or(hit.position);
+                        tab.doc
+                            .select_columns(anchor, hit.position, layout.tab_width);
+                        used_pointer = true;
+                    } else if alt && response.clicked() && !hit.in_gutter {
+                        tab.doc.toggle_cursor(hit.position);
+                        used_pointer = true;
+                    } else if command_click
                         && response.clicked()
                         && hit_is_over_text(&hit, pointer, origin, &layout, total_lines)
                     {
@@ -276,9 +288,7 @@ fn render_editor(
             let gutter_painter = ui.painter().with_clip_rect(gutter_clip);
             let text_painter = ui.painter().with_clip_rect(text_clip);
             let active_line = tab.doc.cursor().line;
-            let selection = tab.doc.selection();
-            let (selection_start, selection_end) = selection.ordered();
-            let has_selection = !selection.is_empty();
+            let selections: Vec<_> = tab.doc.selections().collect();
             let find_active = tab.find.active;
             let cursor_position = tab.doc.cursor();
             let document_version = tab.doc.version();
@@ -452,7 +462,14 @@ fn render_editor(
                 }
 
                 // Selection.
-                if has_selection && line >= selection_start.line && line <= selection_end.line {
+                for selection in &selections {
+                    let (selection_start, selection_end) = selection.ordered();
+                    if selection.is_empty()
+                        || line < selection_start.line
+                        || line > selection_end.line
+                    {
+                        continue;
+                    }
                     let col_start = if line == selection_start.line {
                         selection_start.column
                     } else {
@@ -565,7 +582,10 @@ fn render_editor(
                 }
 
                 // Caret.
-                if !has_selection && line == active_line {
+                if selections
+                    .iter()
+                    .any(|s| s.is_empty() && s.head.line == line)
+                {
                     let now = Instant::now();
                     let phase = now.saturating_duration_since(tab.blink_reset).as_secs_f32() % 1.0;
                     let window_focused = ui.input(|input| input.focused);
@@ -589,25 +609,31 @@ fn render_editor(
                     ui.ctx()
                         .request_repaint_after(Duration::from_secs_f32(next.max(0.02)));
                     if blink_visible {
-                        let cursor = tab.doc.cursor();
-                        let x = x_in_galley(
-                            &galley,
-                            line_text,
-                            cursor.column,
-                            &display,
-                            layout.tab_width,
-                        );
-                        text_painter.rect_filled(
-                            Rect::from_min_max(
-                                pos2(origin.x + layout.text_x + x, row_top + 2.0),
-                                pos2(
-                                    origin.x + layout.text_x + x + 1.9,
-                                    row_top + layout.row_height - 2.0,
+                        for cursor in selections
+                            .iter()
+                            .filter(|s| s.is_empty())
+                            .map(|s| s.head)
+                            .filter(|p| p.line == line)
+                        {
+                            let x = x_in_galley(
+                                &galley,
+                                line_text,
+                                cursor.column,
+                                &display,
+                                layout.tab_width,
+                            );
+                            text_painter.rect_filled(
+                                Rect::from_min_max(
+                                    pos2(origin.x + layout.text_x + x, row_top + 2.0),
+                                    pos2(
+                                        origin.x + layout.text_x + x + 1.9,
+                                        row_top + layout.row_height - 2.0,
+                                    ),
                                 ),
-                            ),
-                            1,
-                            palette.accent,
-                        );
+                                1,
+                                palette.accent,
+                            );
+                        }
                     }
                 }
             }

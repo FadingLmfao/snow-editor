@@ -102,6 +102,13 @@ Snow Editor already includes a range of tools for everyday development.
 - Git integration: branch, upstream and ahead/behind status in a sidebar Git panel; changed-file list with status badges; per-file Stage/Unstage, Stage all and a Commit dialog; unified diff overlay with line numbers and +/- colouring (open from the diff button on a changed file or **Git: Show Diff for Active File**); modification markers on files in the tree and a branch/change-count footer. Clicking a changed file opens it.
 - Save all dirty documents (`Ctrl + Alt + S`) and revert a file from disk with a confirmation dialog.
 
+**Multiple Cursors**
+- **Alt-click** in the text to add or remove a cursor. **Alt+Shift-drag** selects a column across lines. Tabs and Unicode display widths determine column positions, and short lines clamp to their end.
+- Typing, bracket pairing, newline indentation, Backspace/Delete, Tab/Shift+Tab and cursor movement apply to every selection. Each edit is one undo step that restores every cursor.
+- Copy joins selections in document order with newlines. Paste distributes lines when their count matches the cursor count, otherwise the complete clipboard text is inserted at every cursor. Cut removes selected ranges and leaves empty carets untouched.
+- Click normally or press **Escape** to return to one cursor. The editor footer shows the cursor count.
+- Line comments, move/duplicate line commands, find navigation and LSP actions continue to target the primary selection. Column selections contain real text only, with no virtual padding.
+
 **Developer Tools**
 - Command palette for quick access to editor actions.
 - Built-in task runner for Cargo (`check`, `test`, `run`) and the current script file (`.py`, `.js`/`.mjs`/`.cjs`, `.sh`/`.bash`, `.rb`).
@@ -396,7 +403,6 @@ Some larger features are still planned for the future:
 - Integrated terminal.
 - Debugger integration.
 - Additional formatter/linter integrations beyond LSP formatting.
-- Multi-cursor editing.
 
 These are potential areas of future development rather than promises of specific release dates.
 
@@ -430,11 +436,12 @@ Keep this checklist updated as work lands.
 - [x] Documentation screenshots refreshed for the current UI.
 - [x] LSP client: diagnostics, completion, hover, go-to-definition, format document and format-on-save, with auto-detected servers, settings overrides, status/restart UI and `F8`/`F12`/`Ctrl+Space`/`Shift+Alt+F` bindings.
 
+- [x] Multi-cursor editing and column selection with Alt-click, Alt+Shift-drag and grouped undo/redo.
+
 **Planned / next**
 - [ ] Extension API and third-party plugins.
 - [ ] Integrated terminal with a PTY and prepared stdin tasks.
 - [ ] Debugger integration (DAP) and breakpoints.
-- [ ] Multi-cursor editing and column selection.
 - [ ] Code folding and word wrap.
 - [ ] Git branch switching, hunk staging, commit history and push/pull.
 - [ ] Inline conflict resolution/merge view for external changes.
@@ -459,7 +466,7 @@ Keep this checklist updated as work lands.
 - Session restore reopens saved documents only; unsaved Untitled buffers are restored separately from recovery drafts (`drafts.json`), which are disabled by `--no-restore`.
 - Shortcut rebinding covers commands listed in the Keyboard Shortcuts sheet; custom overrides are saved in `settings.json`.
 - Language servers are configured globally in `settings.json` (`lsp_servers`); there is no per-workspace LSP config file or GUI for server commands yet. One server per language per workspace is started, lazily on the first matching file; untitled buffers are not synced, and a crashed server is not auto-restarted (use **Restart Language Servers**). Document sync is full-text (debounced), completion snippets are flattened to plain text (`snippetSupport: false`), and formatting during save waits at most ~450 ms before falling back to saving unformatted content. Diagnostics are the pushed `publishDiagnostics` set for files the server has been told about (open documents); there is no problems panel, rename/refactor, signature help, code actions or pull diagnostics yet. Java, C#, Kotlin, Swift and Zig require a manual server override. The editor expects the server to speak LSP over stdio and honour UTF-16 positions (UTF-8/UTF-32 encodings are converted, but not exercised by built-in auto-detection).
-- No extension system, debugger, integrated terminal, multi-cursor, branch switching or push/pull yet.
+- No extension system, debugger, integrated terminal, branch switching or push/pull yet.
 
 ---
 

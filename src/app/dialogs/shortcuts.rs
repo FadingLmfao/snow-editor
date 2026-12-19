@@ -107,6 +107,8 @@ impl SnowApp {
                     "Mouse",
                     &[
                         ("Place cursor", None, "Click"),
+                        ("Add / remove cursor", None, "Alt+Click"),
+                        ("Column selection", None, "Alt+Shift+Drag"),
                         ("Extend selection", None, "Shift+Click"),
                         ("Select word", None, "Double-click"),
                         ("Select line", None, "Triple-click"),

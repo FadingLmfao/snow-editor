@@ -43,6 +43,9 @@ pub(super) struct Change {
     before: Selection,
     after: Selection,
     kind: ChangeKind,
+    secondary_before: Vec<Selection>,
+    secondary_after: Vec<Selection>,
+    parts: Vec<Change>,
     /// When the edit was recorded; used by the coalescing window.
     pub(super) at: Instant,
 }
@@ -72,7 +75,16 @@ impl Document {
         } else {
             (end, start)
         };
+        self.multiple_goals.clear();
         let before = self.selection;
+        let secondary_before = if self.editing_multiple {
+            Vec::new()
+        } else {
+            self.secondary.clone()
+        };
+        let offsets = self.secondary_offsets();
+        let start_offset = self.position_to_byte(start);
+        let end_offset = self.position_to_byte(end);
         let old_text = self.buffer.replace_range(start, end, replacement);
         let start_byte = self.buffer.position_to_byte(start);
         let new_end = self
@@ -80,6 +92,7 @@ impl Document {
             .byte_to_position(start_byte.saturating_add(replacement.len()));
         let after = self.clamp_selection(after.unwrap_or_else(|| Selection::caret(new_end)));
 
+        self.remap_secondary(offsets, start_offset, end_offset, replacement.len());
         let now = Instant::now();
         let change = Change {
             start,
@@ -90,12 +103,19 @@ impl Document {
             before,
             after,
             kind,
+            secondary_before,
+            secondary_after: if self.editing_multiple {
+                Vec::new()
+            } else {
+                self.secondary.clone()
+            },
+            parts: Vec::new(),
             at: now,
         };
-        let merged = coalescable && self.try_coalesce(&change, now);
+        let merged = coalescable && !self.editing_multiple && self.try_coalesce(&change, now);
         if !merged {
             self.undo_stack.push(change);
-            if self.undo_stack.len() > MAX_UNDO_ENTRIES {
+            if !self.editing_multiple && self.undo_stack.len() > MAX_UNDO_ENTRIES {
                 self.undo_stack.remove(0);
             }
         }
@@ -106,6 +126,34 @@ impl Document {
         self.dirty = true;
         self.version = self.version.wrapping_add(1);
         true
+    }
+
+    pub(super) fn finish_multiple(
+        &mut self,
+        before: Selection,
+        secondary_before: Vec<Selection>,
+        mut history: Vec<Change>,
+        redo: Vec<Change>,
+    ) {
+        let parts = std::mem::take(&mut self.undo_stack);
+        if let Some(first) = parts.first() {
+            let mut group = first.clone();
+            group.before = before;
+            group.after = self.selection;
+            group.secondary_before = secondary_before;
+            group.secondary_after = self.secondary.clone();
+            group.kind = ChangeKind::Other;
+            group.parts = parts;
+            history.push(group);
+            if history.len() > MAX_UNDO_ENTRIES {
+                history.remove(0);
+            }
+            self.redo_stack.clear();
+        } else {
+            self.redo_stack = redo;
+        }
+        self.undo_stack = history;
+        self.coalesce = false;
     }
 
     /// Try to merge a single-character edit into the previous undo entry.
@@ -169,12 +217,21 @@ impl Document {
         let Some(change) = self.undo_stack.pop() else {
             return false;
         };
-        self.buffer
-            .replace_range(change.start, change.new_end, &change.old_text);
+        if change.parts.is_empty() {
+            self.buffer
+                .replace_range(change.start, change.new_end, &change.old_text);
+        } else {
+            for part in change.parts.iter().rev() {
+                self.buffer
+                    .replace_range(part.start, part.new_end, &part.old_text);
+            }
+        }
+        self.secondary = change.secondary_before.clone();
         self.selection = self.clamp_selection(change.before);
         self.dirty = true;
         self.version = self.version.wrapping_add(1);
         self.coalesce = false;
+        self.multiple_goals.clear();
         self.desired_column = None;
         self.redo_stack.push(change);
         true
@@ -186,12 +243,21 @@ impl Document {
         let Some(change) = self.redo_stack.pop() else {
             return false;
         };
-        self.buffer
-            .replace_range(change.start, change.old_end, &change.new_text);
+        if change.parts.is_empty() {
+            self.buffer
+                .replace_range(change.start, change.old_end, &change.new_text);
+        } else {
+            for part in &change.parts {
+                self.buffer
+                    .replace_range(part.start, part.old_end, &part.new_text);
+            }
+        }
+        self.secondary = change.secondary_after.clone();
         self.selection = self.clamp_selection(change.after);
         self.dirty = true;
         self.version = self.version.wrapping_add(1);
         self.coalesce = false;
+        self.multiple_goals.clear();
         self.desired_column = None;
         self.undo_stack.push(change);
         true

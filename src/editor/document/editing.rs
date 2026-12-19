@@ -18,6 +18,9 @@ impl Document {
     /// Insert text at the cursor, replacing the selection. Line endings in
     /// pasted or dropped text are normalized to LF.
     pub fn insert_text(&mut self, text: &str) {
+        if self.for_each_selection(|doc| doc.insert_text(text)) {
+            return;
+        }
         let normalized = line_ending::normalize_newlines(text);
         if normalized.is_empty() {
             return;
@@ -47,6 +50,9 @@ impl Document {
     /// Normal characters go through the same path as [`Self::insert_text`] and
     /// coalesce into typing bursts in the undo stack.
     pub fn type_char(&mut self, character: char) {
+        if self.for_each_selection(|doc| doc.type_char(character)) {
+            return;
+        }
         if self.selection.is_empty() {
             let cursor = self.cursor();
             let line_text = self.buffer.line(cursor.line);
@@ -105,6 +111,9 @@ impl Document {
     /// * pressing Enter between a pair like `{|}` opens a blank indented line
     ///   with the closing brace on its own line.
     pub fn insert_newline(&mut self) {
+        if self.for_each_selection(|doc| doc.insert_newline()) {
+            return;
+        }
         let (start, end) = self.selection.ordered();
         let had_selection = !self.selection.is_empty();
         let line_text = self.buffer.line(start.line);
@@ -152,6 +161,9 @@ impl Document {
     /// Delete the character before the cursor, or the selection if there is
     /// one. At the start of a line this joins it with the previous line.
     pub fn backspace(&mut self) {
+        if self.for_each_selection(|doc| doc.backspace()) {
+            return;
+        }
         if !self.selection.is_empty() {
             let (start, end) = self.selection.ordered();
             self.apply_replace(start, end, "", ChangeKind::Other, false, None);
@@ -185,6 +197,9 @@ impl Document {
 
     /// Delete the character after the cursor, or the selection if there is one.
     pub fn delete_forward(&mut self) {
+        if self.for_each_selection(|doc| doc.delete_forward()) {
+            return;
+        }
         if !self.selection.is_empty() {
             let (start, end) = self.selection.ordered();
             self.apply_replace(start, end, "", ChangeKind::Other, false, None);
@@ -206,6 +221,9 @@ impl Document {
     /// Tab: inserts indentation at an empty cursor, or indents all touched
     /// lines when there is a selection.
     pub fn indent(&mut self) {
+        if self.for_each_selection(|doc| doc.indent()) {
+            return;
+        }
         if !self.selection.is_empty() {
             self.reindent_lines(true);
             return;
@@ -227,6 +245,9 @@ impl Document {
 
     /// Shift+Tab: removes one level of indentation from the touched line(s).
     pub fn outdent(&mut self) {
+        if self.for_each_selection(|doc| doc.outdent()) {
+            return;
+        }
         self.reindent_lines(false);
     }
 
@@ -243,6 +264,45 @@ impl Document {
             last = last.saturating_sub(1);
         }
         if first > last {
+            return;
+        }
+        if self.editing_multiple {
+            for line in (first..=last).rev() {
+                if !self.reindented_lines.insert(line) {
+                    continue;
+                }
+                let removed = if indent {
+                    0
+                } else {
+                    leading_whitespace_removed(self.line(line), self.indent_width)
+                };
+                let insertion = if indent {
+                    self.indent_unit()
+                } else {
+                    String::new()
+                };
+                if removed == 0 && insertion.is_empty() {
+                    continue;
+                }
+                let delta = insertion.chars().count() as isize - removed as isize;
+                let adjust = |p: Position| {
+                    if p.line == line {
+                        Position::new(line, p.column.saturating_add_signed(delta))
+                    } else {
+                        p
+                    }
+                };
+                let after =
+                    Selection::new(adjust(self.selection.anchor), adjust(self.selection.head));
+                self.apply_replace(
+                    Position::new(line, 0),
+                    Position::new(line, removed),
+                    &insertion,
+                    ChangeKind::Other,
+                    false,
+                    Some(after),
+                );
+            }
             return;
         }
         let unit = self.indent_unit();

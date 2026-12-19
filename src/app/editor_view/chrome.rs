@@ -670,9 +670,12 @@ impl SnowApp {
             return;
         };
         let center_y = rect.center().y;
-        if tab.doc.has_selection() {
+        let cursor_count = tab.doc.selections().count();
+        if cursor_count > 1 || tab.doc.has_selection() {
             let count = tab.doc.selected_text().chars().count();
-            let text = if count == 1 {
+            let text = if cursor_count > 1 {
+                format!("{cursor_count} cursors")
+            } else if count == 1 {
                 "1 character selected".to_owned()
             } else {
                 format!("{count} characters selected")

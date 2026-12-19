@@ -748,3 +748,24 @@ fn pending_hover_card_only_shows_loader_for_keyboard_hovers() {
     assert!(!hover_card_should_show(false, false, false, true));
     assert!(!hover_shows_loading(false, true));
 }
+
+#[test]
+fn multi_cursor_input_paste_undo_and_escape() {
+    let ctx = eframe::egui::Context::default();
+    let mut tab = key_tab("ab\nab");
+    tab.doc.set_cursor(Position::new(0, 1), false);
+    tab.doc.toggle_cursor(Position::new(1, 1));
+    let _ = ctx.run_ui(
+        RawInput {
+            events: vec![Event::Paste("X\nY".to_owned())],
+            ..Default::default()
+        },
+        |ui| super::input::handle_editor_keyboard(ui.ctx(), &mut tab, 10),
+    );
+    assert_eq!(tab.doc.text(), "aXb\naYb");
+    assert!(apply_editor_key(&mut tab, Key::Z, Modifiers::COMMAND, 10));
+    assert_eq!(tab.doc.text(), "ab\nab");
+    assert_eq!(tab.doc.selections().count(), 2);
+    apply_editor_key(&mut tab, Key::Escape, Modifiers::NONE, 10);
+    assert_eq!(tab.doc.selections().count(), 1);
+}

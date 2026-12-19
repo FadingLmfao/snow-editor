@@ -112,6 +112,7 @@ the application decides how to present them.
 | `document/mod.rs` | `Document` state, construction, metadata, queries, coordinate wrappers, internal helpers. |
 | `document/editing.rs` | Insert/type-char pairing/newline auto-indent/backspace/delete/indent/outdent/replace-range. |
 | `document/line_ops.rs` | Line comment toggle, move/duplicate lines, replace-all. |
+| `document/multicursor.rs` + `multicursor/tests.rs` | Additional selections, display-column selection, clipboard distribution, cursor remapping and grouped editing regression tests. |
 | `document/motion.rs` | Cursor/selection movement, grapheme/word helpers. |
 | `document/undo.rs` | Edit changes, coalescing, undo/redo. |
 | `document/file.rs` | `DocumentError`, size limit, load/save/BOM/CRLF, atomic save write. |

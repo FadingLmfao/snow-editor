@@ -11,6 +11,7 @@
 //! | `motion` | Cursor/selection movement ([`crate::editor::Motion`]) and preferred-column tracking. |
 //! | `editing` | Text entry, bracket pairing, auto-indent, deletion and indentation. |
 //! | `line_ops` | Line-oriented commands (comments, move/duplicate) and replace-all. |
+//! | `multicursor` | Additional selections, column selection, cursor mapping and grouped edit orchestration. |
 //! | `undo` | Change records, undo/redo and typing-burst coalescing. |
 //!
 //! # Undo model
@@ -46,6 +47,7 @@ mod editing;
 mod file;
 mod line_ops;
 mod motion;
+mod multicursor;
 mod undo;
 
 pub use self::file::{DocumentError, MAX_FILE_BYTES};
@@ -66,6 +68,10 @@ pub struct Document {
     line_ending: LineEnding,
     has_bom: bool,
     selection: Selection,
+    secondary: Vec<Selection>,
+    editing_multiple: bool,
+    reindented_lines: std::collections::BTreeSet<usize>,
+    multiple_goals: std::collections::BTreeMap<Position, usize>,
     /// Preferred column while moving vertically through shorter lines.
     desired_column: Option<usize>,
     dirty: bool,
@@ -98,6 +104,10 @@ impl Document {
             line_ending,
             has_bom: false,
             selection: Selection::default(),
+            secondary: Vec::new(),
+            editing_multiple: false,
+            reindented_lines: std::collections::BTreeSet::new(),
+            multiple_goals: std::collections::BTreeMap::new(),
             desired_column: None,
             dirty: false,
             version: 0,

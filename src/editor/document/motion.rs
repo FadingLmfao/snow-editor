@@ -16,6 +16,10 @@ use crate::editor::selection::{Motion, Selection};
 impl Document {
     /// Move the cursor, optionally extending the selection from the anchor.
     pub fn set_cursor(&mut self, position: Position, extend: bool) {
+        if !self.editing_multiple {
+            self.secondary.clear();
+            self.multiple_goals.clear();
+        }
         let position = self.clamp_position(position);
         self.selection.head = position;
         if !extend {
@@ -26,17 +30,38 @@ impl Document {
 
     /// Set both ends of the selection, clamped to the document.
     pub fn set_selection(&mut self, anchor: Position, head: Position) {
+        if !self.editing_multiple {
+            self.secondary.clear();
+            self.multiple_goals.clear();
+        }
         self.selection = self.clamp_selection(Selection::new(anchor, head));
         self.desired_column = None;
     }
 
     pub fn select_all(&mut self) {
+        if !self.editing_multiple {
+            self.secondary.clear();
+            self.multiple_goals.clear();
+        }
         self.selection = Selection::new(Position::ZERO, self.end_position());
         self.desired_column = None;
     }
 
     /// Move according to a [`Motion`], optionally extending the selection.
     pub fn move_cursor(&mut self, motion: Motion, extend: bool) {
+        if !self.editing_multiple && !self.secondary.is_empty() {
+            let goals = std::mem::take(&mut self.multiple_goals);
+            let mut updated = std::collections::BTreeMap::new();
+            self.for_each_selection(|doc| {
+                doc.desired_column = goals.get(&doc.cursor()).copied();
+                doc.move_cursor(motion, extend);
+                if let Some(goal) = doc.desired_column {
+                    updated.insert(doc.cursor(), goal);
+                }
+            });
+            self.multiple_goals = updated;
+            return;
+        }
         let old_cursor = self.cursor();
 
         // Without Shift, Left/Right collapse a selection to its relevant edge.

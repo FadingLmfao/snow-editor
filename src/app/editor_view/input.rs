@@ -318,20 +318,20 @@ pub(super) fn handle_editor_keyboard(ctx: &egui::Context, tab: &mut Tab, page_ro
     for event in events {
         match event {
             Event::Copy => {
-                if tab.doc.has_selection() {
-                    ctx.copy_text(tab.doc.selected_text());
+                if tab.doc.selections().any(|s| !s.is_empty()) {
+                    ctx.copy_text(tab.doc.selected_text_all());
                 }
             }
             Event::Cut => {
-                if tab.doc.has_selection() {
-                    ctx.copy_text(tab.doc.selected_text());
-                    tab.doc.backspace();
+                if tab.doc.selections().any(|s| !s.is_empty()) {
+                    ctx.copy_text(tab.doc.selected_text_all());
+                    tab.doc.cut_selections();
                     moved_or_edited = true;
                 }
             }
             Event::Paste(text) => {
                 if !text.is_empty() {
-                    tab.doc.insert_text(&text);
+                    tab.doc.paste_text(&text);
                     moved_or_edited = true;
                 }
             }
