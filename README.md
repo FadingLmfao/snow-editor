@@ -108,7 +108,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Workspace task configuration: define named tasks in `tasks.json` (or `.snow/tasks.json`) at the workspace root and run them through **Run Workspace Task…** in the command palette. Supports direct programs with `args`, shell commands when `args` is omitted, and per-task `cwd`/`options.cwd` inside the workspace.
 - Integrated command console in the output drawer: open it with `` Ctrl + ` `` or the terminal button/command palette, type any shell command (for example `cargo build`, `cargo run` or `git status`), and stream its output in the workspace root. Up/Down browses recent command history.
 - Live streaming command output in an in-editor drawer, with stop (`Shift + F5`), clear, toggle (`Ctrl + Shift + U`), close and exit status.
-- Customisable keyboard shortcuts: open Keyboard Shortcuts (Settings or command palette), click any shortcut row, press the new chord, and it is saved immediately. Conflicts are rejected, and `Reset all` restores the defaults. Overrides live under `keybindings` in `settings.json`.
+- Customisable keyboard shortcuts: open Keyboard Shortcuts (Settings or command palette), click any shortcut row, press the new chord, and it is saved immediately. Right-click an editable row and choose **Remove shortcut** to unbind it. Unbound rows display **Unbound** and can be clicked to assign a new chord. Conflicts are rejected, and `Reset all` restores the defaults. Overrides live under `keybindings` in `settings.json`.
 - Full shortcut reference sheet with Editing, View, Run and Mouse sections.
 
 **Personalisation**
@@ -426,6 +426,7 @@ Keep this checklist updated as work lands.
 - [x] Session restore for the last workspace, saved open documents and active document.
 - [x] Save All and Revert File from Disk (with confirmation).
 - [x] Click-to-rebind keyboard shortcuts, conflict detection, `Reset all` and persisted `keybindings` settings.
+- [x] Discoverable shortcut removal through the Keyboard Shortcuts row context menu.
 - [x] Documentation screenshots refreshed for the current UI.
 - [x] LSP client: diagnostics, completion, hover, go-to-definition, format document and format-on-save, with auto-detected servers, settings overrides, status/restart UI and `F8`/`F12`/`Ctrl+Space`/`Shift+Alt+F` bindings.
 
@@ -440,7 +441,7 @@ Keep this checklist updated as work lands.
 - [ ] Replace preview with per-match selection and cross-file undo.
 - [ ] Additional formatter and linter integrations beyond LSP formatting.
 - [ ] User themes/theme editor and per-workspace settings.
-- [ ] Keybinding profiles, import/export and a discoverable unbind action.
+- [ ] Keybinding profiles and import/export.
 - [ ] Test/CI hardening and Linux/macOS verification.
 - [ ] Accessibility, IME and screen-reader improvements.
 

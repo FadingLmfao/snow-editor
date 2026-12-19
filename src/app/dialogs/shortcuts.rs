@@ -5,6 +5,8 @@
 //! command catalogue, conflicts are reported, and successful bindings are saved
 //! immediately through `SnowApp::persist_settings`. The shortcut table and the
 //! sheet layout stay together so the displayed defaults are easy to audit.
+//! Row context menus persist an empty override to remove all bindings for a
+//! command, including alternate default chords.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Event, Id, Key, Rect, Sense, pos2, vec2,
@@ -137,6 +139,7 @@ impl SnowApp {
         let mut close = false;
         let mut reset_clicked = false;
         let mut start_capture: Option<CommandId> = None;
+        let mut remove_shortcut = None;
         let (outside, ()) = dialog_frame(ctx, width, height, palette, |ui, rect| {
             let painter = ui.painter().with_clip_rect(rect);
             painter.text(
@@ -149,7 +152,7 @@ impl SnowApp {
             painter.text(
                 pos2(rect.left() + 26.0, rect.top() + 42.0),
                 Align2::LEFT_TOP,
-                "Click a shortcut to rebind it. Changes are saved immediately.",
+                "Click to rebind. Right-click to remove a shortcut. Changes are saved immediately.",
                 sans(11.5),
                 palette.text_muted,
             );
@@ -221,7 +224,7 @@ impl SnowApp {
                                     let effective =
                                         commands::effective_shortcut_label(*id, &keybindings);
                                     if effective.is_empty() {
-                                        "palette".to_owned()
+                                        "Unbound".to_owned()
                                     } else {
                                         effective
                                     }
@@ -238,7 +241,18 @@ impl SnowApp {
                                     Sense::click(),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Click to rebind");
+                                .on_hover_text("Click to rebind. Right-click to remove shortcut.");
+                            response.context_menu(|ui| {
+                                let bound = !commands::effective_shortcut_label(*id, &keybindings)
+                                    .is_empty();
+                                if ui
+                                    .add_enabled(bound, egui::Button::new("Remove shortcut"))
+                                    .clicked()
+                                {
+                                    remove_shortcut = Some(*id);
+                                    ui.close();
+                                }
+                            });
                             hovered = response.hovered();
                             if response.clicked() {
                                 start_capture = Some(*id);
@@ -318,6 +332,21 @@ impl SnowApp {
             );
         });
 
+        if let Some(command) = remove_shortcut {
+            self.settings
+                .keybindings
+                .insert(command.config_key().to_owned(), String::new());
+            self.persist_settings();
+            self.shortcut_editor = ShortcutEditorState {
+                capture: None,
+                message: Some(format!(
+                    "Shortcut removed for {}.",
+                    commands::command_label(command)
+                )),
+            };
+            self.dialog = Some(Dialog::Shortcuts);
+            return;
+        }
         if reset_clicked {
             self.settings.keybindings.clear();
             self.persist_settings();

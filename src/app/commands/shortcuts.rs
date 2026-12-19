@@ -374,6 +374,31 @@ mod tests {
     }
 
     #[test]
+    fn unbinding_survives_settings_round_trip_and_removes_alternate_chords() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(CommandPalette.config_key().to_owned(), String::new());
+        let json = serde_json::to_string(&overrides).unwrap();
+        let restored = serde_json::from_str(&json).unwrap();
+        assert_eq!(effective_shortcut_label(CommandPalette, &restored), "");
+        assert!(
+            effective_shortcut_bindings(&restored)
+                .iter()
+                .all(|(_, _, command)| *command != CommandPalette)
+        );
+        assert_eq!(shortcut_conflict(&restored, Find, "F1"), None);
+        assert_eq!(shortcut_conflict(&restored, Find, "Ctrl+Shift+P"), None);
+        assert_eq!(effective_shortcut_label(QuickOpen, &restored), "Ctrl+P");
+        overrides.clear();
+        assert!(
+            effective_shortcut_bindings(&overrides)
+                .iter()
+                .filter(|(_, _, command)| *command == CommandPalette)
+                .count()
+                == 2
+        );
+    }
+
+    #[test]
     fn shortcut_labels_are_platform_appropriate() {
         let label = encode_shortcut("Ctrl+Shift+P");
         if cfg!(target_os = "macos") {
