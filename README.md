@@ -122,6 +122,7 @@ Snow Editor already includes a range of tools for everyday development.
 - Nocturne dark theme.
 - Porcelain light theme.
 - Adjustable editor font size and configurable indentation.
+- Refined UI typography, consistent explorer spacing, soft card shadows and visible keyboard focus on shared controls.
 - Custom SVG icon system with 43 editable assets in `assets/icons/`, parsed and painted in-engine (including search, case-sensitive, regex, replace, keyboard and diff glyphs).
 
 ---

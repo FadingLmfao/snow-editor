@@ -110,9 +110,9 @@ impl SnowApp {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             for item in &items {
                                 let font = if item.active {
-                                    medium(11.5)
+                                    medium(12.5)
                                 } else {
-                                    sans(11.5)
+                                    sans(12.5)
                                 };
                                 let measure = widgets::truncated_galley(
                                     &ctx,
@@ -405,13 +405,14 @@ impl SnowApp {
             Rect::from_center_size(pos2(right_edge - 43.0, center_y), vec2(26.0, 26.0));
         let find_rect = Rect::from_center_size(pos2(right_edge - 13.0, center_y), vec2(26.0, 26.0));
         let mut cursor_right = right_edge - 60.0;
-        let utf8_galley = painter.layout_no_wrap("UTF-8".to_owned(), mono(9.5), palette.text_faint);
+        let utf8_galley =
+            painter.layout_no_wrap("UTF-8".to_owned(), mono(10.0), palette.text_faint);
         let utf8_x = cursor_right - utf8_galley.size().x;
         cursor_right = utf8_x - 12.0;
 
         let ending_galley = painter.layout_no_wrap(
             line_ending.label().to_owned(),
-            mono(9.5),
+            mono(10.0),
             palette.text_muted,
         );
         let ending_w = ending_galley.size().x + 18.0;
@@ -422,7 +423,7 @@ impl SnowApp {
         cursor_right = ending_rect.left() - 4.0;
 
         let indent_galley =
-            painter.layout_no_wrap(indent_label.clone(), mono(9.5), palette.text_muted);
+            painter.layout_no_wrap(indent_label.clone(), mono(10.0), palette.text_muted);
         let indent_w = indent_galley.size().x + 18.0;
         let indent_rect = Rect::from_min_size(
             pos2(cursor_right - indent_w, center_y - 11.0),
@@ -680,7 +681,7 @@ impl SnowApp {
             } else {
                 format!("{count} characters selected")
             };
-            let galley = painter.layout_no_wrap(text, mono(9.5), palette.text_faint);
+            let galley = painter.layout_no_wrap(text, mono(10.0), palette.text_faint);
             painter.galley(
                 pos2(rect.left() + 16.0, center_y - galley.size().y / 2.0),
                 galley,
@@ -706,7 +707,7 @@ impl SnowApp {
             let galley = widgets::truncated_galley(
                 ui.ctx(),
                 &label,
-                mono(9.5),
+                mono(10.0),
                 palette.text_faint,
                 (rect.width() - 160.0).max(80.0),
             );
@@ -723,7 +724,7 @@ impl SnowApp {
             self.settings.tab_width,
         );
         let position = format!("Ln {}, Col {}", cursor.line + 1, display_column + 1);
-        let galley = painter.layout_no_wrap(position, mono(9.5), palette.text_muted);
+        let galley = painter.layout_no_wrap(position, mono(10.0), palette.text_muted);
         painter.galley(
             pos2(
                 rect.right() - 16.0 - galley.size().x,
@@ -761,7 +762,7 @@ fn header_chip(
     }
     let galley = painter.layout_no_wrap(
         label.to_owned(),
-        mono(9.5),
+        mono(10.0),
         if hovered {
             palette.text
         } else {

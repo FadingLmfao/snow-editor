@@ -72,8 +72,8 @@ impl SnowApp {
                         let galley = widgets::tracked_galley(
                             ui.ctx(),
                             text,
-                            medium(9.0),
-                            palette.text_faint,
+                            medium(10.0),
+                            palette.text_muted,
                             1.25,
                         );
                         ui.painter().galley(
@@ -171,7 +171,7 @@ impl SnowApp {
                             pos2(card.left() + 14.0, card.top() + 31.0),
                             Align2::LEFT_TOP,
                             theme.subtitle(),
-                            sans(10.5),
+                            sans(11.5),
                             palette.text_muted,
                         );
                         for (swatch_index, swatch) in [
@@ -458,7 +458,7 @@ impl SnowApp {
                         };
                         let galley = ui.painter().layout(
                             message.to_owned(),
-                            sans(10.5),
+                            sans(11.5),
                             palette.text_faint,
                             row_width - 32.0,
                         );
@@ -608,7 +608,7 @@ impl SnowApp {
                             pos2(row_rect.left() + 16.0, row_rect.top() + 4.0),
                             Align2::LEFT_TOP,
                             "SnowEditor 0.1.0",
-                            sans(10.5),
+                            sans(11.5),
                             palette.text_muted,
                         );
                         painter.text(

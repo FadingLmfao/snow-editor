@@ -3,8 +3,8 @@
 //! differs per activity, so the surrounding card is rendered once here.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Vec2, pos2, vec2,
+    Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    pos2, vec2,
 };
 
 use crate::app::palette::PaletteMode;
@@ -173,23 +173,32 @@ impl SnowApp {
             } else {
                 "Search commands…"
             };
-            painter.text(
-                pos2(jump_rect.left() + 32.0, jump_rect.center().y),
-                Align2::LEFT_CENTER,
-                hint,
-                sans(11.5),
-                if jump_hover {
-                    palette.text_muted
-                } else {
-                    palette.text_faint
-                },
-            );
             let key_label = if has_workspace {
                 encode_shortcut("Ctrl+P")
             } else {
                 encode_shortcut("Ctrl+Shift+P")
             };
             let key_galley = painter.layout_no_wrap(key_label, mono(9.0), palette.text_faint);
+            let hint_color = if jump_hover {
+                palette.text_muted
+            } else {
+                palette.text_faint
+            };
+            let hint_galley = widgets::truncated_galley(
+                ui.ctx(),
+                hint,
+                sans(12.0),
+                hint_color,
+                (jump_rect.width() - 56.0 - key_galley.size().x).max(0.0),
+            );
+            painter.galley(
+                pos2(
+                    jump_rect.left() + 32.0,
+                    jump_rect.center().y - hint_galley.size().y / 2.0,
+                ),
+                hint_galley,
+                Color32::PLACEHOLDER,
+            );
             let key_w = key_galley.size().x + 12.0;
             let key_rect = Rect::from_center_size(
                 pos2(jump_rect.right() - 8.0 - key_w / 2.0, jump_rect.center().y),
@@ -266,7 +275,7 @@ impl SnowApp {
             }
             let galley = painter.layout_no_wrap(
                 (*label).to_owned(),
-                if selected { medium(11.0) } else { sans(11.0) },
+                if selected { medium(12.0) } else { sans(12.0) },
                 if selected || hovered {
                     palette.text
                 } else {
@@ -276,7 +285,7 @@ impl SnowApp {
             painter.galley(
                 pos2(
                     seg.center().x - galley.size().x / 2.0,
-                    seg.center().y - galley.size().y / 2.0 - 1.0,
+                    seg.center().y - galley.size().y / 2.0,
                 ),
                 galley,
                 Color32::PLACEHOLDER,

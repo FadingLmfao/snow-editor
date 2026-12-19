@@ -25,7 +25,7 @@ use crate::ui::theme::{medium, mono, sans, with_alpha};
 use crate::workspace::WorkspaceIndex;
 
 /// Height of a single tree row; also the scroll unit for virtualization.
-const TREE_ROW_HEIGHT: f32 = 26.0;
+const TREE_ROW_HEIGHT: f32 = 28.0;
 
 impl SnowApp {
     // ---------------------------------------------------------------------
@@ -38,7 +38,7 @@ impl SnowApp {
         let row_x = rect.left() + 12.0;
         // --- FILES header --------------------------------------------------
         let files_header_y = rect.top() + 6.0;
-        let label = widgets::tracked_galley(&ctx, "FILES", medium(9.0), palette.text_faint, 1.4);
+        let label = widgets::tracked_galley(&ctx, "FILES", medium(10.0), palette.text_muted, 1.0);
         ui.painter().galley(
             pos2(row_x + 4.0, files_header_y),
             label,
@@ -138,6 +138,9 @@ impl SnowApp {
             let mut clicked_dir: Option<PathBuf> = None;
             let mut context_path: Option<(PathBuf, bool, Pos2)> = None;
             ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                // Virtualized rows use their declared height without egui's
+                // additional inter-widget gap.
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ScrollArea::vertical()
                     .id_salt("snow-explorer-scroll")
                     .auto_shrink([false, false])
@@ -234,7 +237,7 @@ impl SnowApp {
                             let galley = widgets::truncated_galley(
                                 ui.ctx(),
                                 &row.name,
-                                if row.active { medium(12.0) } else { sans(12.0) },
+                                if row.active { medium(12.5) } else { sans(12.5) },
                                 color,
                                 max_width,
                             );

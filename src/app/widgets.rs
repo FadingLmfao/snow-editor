@@ -3,13 +3,14 @@
 //! SnowEditor intentionally does not use egui's default button styling: the
 //! visual identity depends on crisp hairlines, exact paddings and one accent
 //! color. Text entry still uses `egui::TextEdit` for reliable keyboard, IME and
-//! clipboard handling, wrapped in the surfaces defined here.
+//! clipboard handling, wrapped in the surfaces defined here. Shared controls
+//! use accent outlines for keyboard focus and blurred, theme-aware elevation.
 
 use std::sync::Arc;
 
 use eframe::egui::{
     self, Align, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Margin, Painter,
-    Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2,
 };
 
 use crate::syntax::Language;
@@ -84,11 +85,7 @@ pub fn button(
             } else {
                 palette.raised
             };
-            let border = if hovered {
-                palette.accent
-            } else {
-                palette.border_strong
-            };
+            let border = palette.border_strong;
             (fill, Stroke::new(1.0, border), palette.text)
         }
         ButtonKind::Ghost => {
@@ -142,6 +139,14 @@ pub fn button(
     }
     if border != Stroke::NONE {
         clipped.rect_stroke(rect, radius, border, StrokeKind::Inside);
+    }
+    if response.has_focus() {
+        clipped.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.5, palette.accent),
+            StrokeKind::Inside,
+        );
     }
 
     let font = medium(12.5);
@@ -219,6 +224,14 @@ pub fn icon_button(
     if fill != Color32::TRANSPARENT {
         painter.rect_filled(rect, CornerRadius::same(7), fill);
     }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(7),
+            Stroke::new(1.5, palette.accent),
+            StrokeKind::Inside,
+        );
+    }
     let size = (rect.width().min(rect.height()) * 0.56).clamp(14.0, 18.0);
     paint_icon(
         painter,
@@ -253,7 +266,9 @@ pub fn chip(
     } else {
         Color32::TRANSPARENT
     };
-    let border = if active {
+    let border = if response.has_focus() {
+        palette.accent
+    } else if active {
         with_alpha(palette.accent, 0.55)
     } else if hovered {
         palette.border_strong
@@ -399,17 +414,17 @@ fn paint_galley_clipped(painter: &Painter, pos: Pos2, galley: Arc<egui::Galley>)
     painter.galley(pos, galley, Color32::PLACEHOLDER);
 }
 
-/// Layered soft shadow behind overlays/menus. Cheap to draw and theme-aware.
+/// Blurred shadow shared by overlays and menus.
 pub fn paint_shadow(ui: &Ui, rect: Rect, radius: u8, palette: &Palette) {
-    let painter = ui.painter();
-    for (offset, expand, alpha) in [(18.0, 8.0, 0.10), (10.0, 4.0, 0.14), (4.0, 1.0, 0.18)] {
-        let shadow_rect = rect.translate(vec2(0.0, offset)).expand(expand);
-        painter.rect_filled(
-            shadow_rect,
-            CornerRadius::same(radius.saturating_add(expand as u8)),
-            with_alpha(palette.shadow, alpha),
-        );
-    }
+    ui.painter().add(
+        egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 28,
+            spread: 0,
+            color: with_alpha(palette.shadow, 0.7),
+        }
+        .as_shape(rect, CornerRadius::same(radius)),
+    );
 }
 
 /// Paint a rounded surface card with a hairline border.
@@ -435,13 +450,15 @@ pub fn paint_card(
 ) {
     let painter = ui.painter();
     if elevated {
-        for (offset, expand, alpha) in [(16.0, 8.0, 0.18), (7.0, 2.0, 0.22)] {
-            painter.rect_filled(
-                rect.translate(vec2(0.0, offset)).expand(expand),
-                CornerRadius::same(radius.saturating_add(expand as u8)),
-                with_alpha(palette.shadow, alpha),
-            );
-        }
+        painter.add(
+            egui::epaint::Shadow {
+                offset: [0, 4],
+                blur: 18,
+                spread: 0,
+                color: with_alpha(palette.shadow, 0.6),
+            }
+            .as_shape(rect, CornerRadius::same(radius)),
+        );
     }
     painter.rect_filled(rect, CornerRadius::same(radius), fill);
     painter.rect_stroke(
